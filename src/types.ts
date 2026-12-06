@@ -8,6 +8,8 @@ export type SummaryTone = "professional" | "engaging" | "concise";
 export type VoiceName = "Kore" | "Puck" | "Charon" | "Fenrir" | "Zephyr";
 export type Theme = "dark" | "light";
 
+export type ArticleSource = "fetched" | "grounded";
+
 export interface Article {
   readonly id: string;
   readonly title: string;
@@ -15,6 +17,8 @@ export interface Article {
   readonly originalText?: string;
   readonly summary: string;
   readonly url?: string;
+  readonly source?: ArticleSource;
+  readonly sources?: readonly { readonly title: string; readonly url: string }[];
   readonly category: string;
   readonly tags: readonly string[];
   readonly voiceName: VoiceName;

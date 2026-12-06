@@ -16,7 +16,7 @@ import {
   Radio,
   CheckCircle2,
 } from "lucide-react";
-import { ApiService, SearchNewsResponse } from "../lib/api";
+import { ApiService, ApiHttpError, SearchNewsResponse } from "../lib/api";
 import { SummaryLength, SummaryTone, VoiceName } from "../types";
 
 function isSafeHttpUrl(rawUrl: string): boolean {
@@ -32,6 +32,9 @@ export const IntakePanel: React.FC = () => {
   const {
     preferences,
     setPreferences,
+    userProfile,
+    setActiveTab,
+    handleUnauthorized,
     addArticleText,
     importArticleUrl,
     addGroundedArticle,
@@ -50,11 +53,13 @@ export const IntakePanel: React.FC = () => {
 
   const [localLoading, setLocalLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [failedFetchUrl, setFailedFetchUrl] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const handleProcess = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setFailedFetchUrl(null);
     setSuccessMsg(null);
 
     if (!isOnline) {
@@ -72,7 +77,7 @@ export const IntakePanel: React.FC = () => {
             "Please enter a valid URL starting with http:// or https://",
           );
         }
-        await importArticleUrl(trimmedUrl);
+        await importArticleUrl(trimmedUrl, false);
         setSuccessMsg("URL fetched, summarized, and voiceover script created!");
         setUrl("");
       } else if (mode === "text") {
@@ -87,15 +92,66 @@ export const IntakePanel: React.FC = () => {
         if (!searchQuery.trim()) {
           throw new Error("Please enter a news topic or topic search query.");
         }
-        const res = await ApiService.searchNews(searchQuery, preferences);
+        const res = await ApiService.searchNews(
+          searchQuery,
+          preferences,
+          userProfile?.token,
+        );
         setSearchResult(res);
         setSuccessMsg("Live search grounded news summary generated!");
       }
     } catch (err: unknown) {
+      if (err instanceof ApiHttpError && err.status === 401) {
+        handleUnauthorized();
+        setErrorMsg("Sign in on the Profile tab to use AI generation.");
+        return;
+      }
+      if (
+        mode === "url" &&
+        err instanceof ApiHttpError &&
+        err.code === "FETCH_FAILED"
+      ) {
+        const candidateUrl = url.trim();
+        if (isSafeHttpUrl(candidateUrl)) {
+          setFailedFetchUrl(candidateUrl);
+          setErrorMsg(
+            "Direct page fetch failed or was blocked. Direct extraction did not use web search automatically; you can retry using Web Search Grounding below.",
+          );
+          return;
+        }
+      }
       const msg =
         err instanceof Error
           ? err.message
           : "Processing failed. Please check the network or try another source.";
+      setErrorMsg(msg);
+    } finally {
+      setLocalLoading(false);
+    }
+  };
+
+  const handleGroundedFallback = async () => {
+    if (!failedFetchUrl || !isOnline) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setLocalLoading(true);
+    try {
+      await importArticleUrl(failedFetchUrl, true);
+      setFailedFetchUrl(null);
+      setUrl("");
+      setSuccessMsg(
+        "Summary generated from web search grounding (not directly from the page).",
+      );
+    } catch (err: unknown) {
+      if (err instanceof ApiHttpError && err.status === 401) {
+        handleUnauthorized();
+        setErrorMsg("Sign in on the Profile tab to use AI generation.");
+        return;
+      }
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Grounded summary failed. Please try another source.";
       setErrorMsg(msg);
     } finally {
       setLocalLoading(false);
@@ -168,6 +224,7 @@ export const IntakePanel: React.FC = () => {
           onClick={() => {
             setMode("url");
             setErrorMsg(null);
+            setFailedFetchUrl(null);
             setSuccessMsg(null);
             setSearchResult(null);
           }}
@@ -182,6 +239,7 @@ export const IntakePanel: React.FC = () => {
           onClick={() => {
             setMode("search");
             setErrorMsg(null);
+            setFailedFetchUrl(null);
             setSuccessMsg(null);
             setSearchResult(null);
           }}
@@ -201,6 +259,7 @@ export const IntakePanel: React.FC = () => {
           onClick={() => {
             setMode("text");
             setErrorMsg(null);
+            setFailedFetchUrl(null);
             setSuccessMsg(null);
             setSearchResult(null);
           }}
@@ -430,12 +489,38 @@ export const IntakePanel: React.FC = () => {
 
         {/* Error / Success Notifications */}
         {errorMsg && (
-          <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 rounded-lg p-4 flex items-start gap-3 text-sm text-red-700 dark:text-red-400 shadow-sm">
-            <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-red-500" />
-            <div>
-              <p className="font-semibold">Generation Error</p>
-              <p className="text-xs text-red-600 dark:text-red-300/90 mt-1">{errorMsg}</p>
+          <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 rounded-lg p-4 space-y-3 text-sm text-red-700 dark:text-red-400 shadow-sm">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-red-500" />
+                <div>
+                  <p className="font-semibold">Generation Error</p>
+                  <p className="text-xs text-red-600 dark:text-red-300/90 mt-1">{errorMsg}</p>
+                </div>
+              </div>
+              {!userProfile && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("profile")}
+                  className="px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white text-xs font-semibold rounded-lg flex-shrink-0 cursor-pointer"
+                >
+                  Sign In
+                </button>
+              )}
             </div>
+            {failedFetchUrl && mode === "url" && userProfile && (
+              <div className="flex items-center justify-end">
+                <button
+                  id="use-grounded-fallback-btn"
+                  type="button"
+                  disabled={localLoading}
+                  onClick={() => void handleGroundedFallback()}
+                  className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-black text-xs font-semibold rounded-lg cursor-pointer transition-colors"
+                >
+                  Use Web Search Grounding Instead
+                </button>
+              </div>
+            )}
           </div>
         )}
 

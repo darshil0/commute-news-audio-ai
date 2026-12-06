@@ -11,11 +11,11 @@ coverage/
 
 # Local Environment & Secrets
 .env
-.env.local
-.env.*.local
+.env.*
 !.env.example
 data/
 *.db
+*.tmp
 
 # Development & Cache
 .vite/

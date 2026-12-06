@@ -6,7 +6,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { useApp } from "../context/AppContext";
 import { localDB } from "../lib/db";
-import { ApiService, buildAudioDataUrl } from "../lib/api";
+import { ApiService, ApiHttpError, buildAudioDataUrl } from "../lib/api";
 import { VoiceName } from "../types";
 import {
   User,
@@ -32,6 +32,10 @@ export const ProfilePanel: React.FC = () => {
     registerUser,
     loginUser,
     logoutUser,
+    changeUserPassword,
+    logoutAllSessions,
+    deleteAccount,
+    handleUnauthorized,
     syncWithServer,
     isOnline,
     preferences,
@@ -45,6 +49,14 @@ export const ProfilePanel: React.FC = () => {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSuccess, setAuthSuccess] = useState(false);
   const [syncing, setSyncing] = useState(false);
+
+  // Account management states
+  const [currentPw, setCurrentPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [deletePw, setDeletePw] = useState("");
+  const [showSecurityActions, setShowSecurityActions] = useState(false);
+  const [securityMsg, setSecurityMsg] = useState<string | null>(null);
+  const [securityErr, setSecurityErr] = useState<string | null>(null);
 
   // Diagnostics and Test Suite States
   const [testing, setTesting] = useState(false);
@@ -125,6 +137,7 @@ export const ProfilePanel: React.FC = () => {
         greetText,
         voice,
         1.0,
+        userProfile?.token,
       );
       const audioUrl = buildAudioDataUrl(audioBase64, mimeType);
       const audio = new Audio(audioUrl);
@@ -147,9 +160,14 @@ export const ProfilePanel: React.FC = () => {
 
       await audio.play();
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : "Failed to preview voice.";
-      setPreviewError(msg);
+      if (err instanceof ApiHttpError && err.status === 401) {
+        handleUnauthorized();
+        setPreviewError("Please sign in above to preview AI narrator voices.");
+      } else {
+        const msg =
+          err instanceof Error ? err.message : "Failed to preview voice.";
+        setPreviewError(msg);
+      }
     } finally {
       setPreviewLoading(null);
     }
@@ -537,15 +555,119 @@ export const ProfilePanel: React.FC = () => {
           </div>
 
           {/* Settings features */}
-          <div className="border-t border-zinc-200 dark:border-zinc-800 pt-4 space-y-4">
+          <div className="border-t border-zinc-200 dark:border-zinc-800 pt-4 space-y-3">
             <button
               id="logout-btn"
+              type="button"
               onClick={() => void logoutUser()}
               className="w-full py-2.5 border border-zinc-200 dark:border-zinc-800 hover:bg-red-50 dark:hover:bg-red-950/10 text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Sign Out Account</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowSecurityActions(!showSecurityActions);
+                setSecurityErr(null);
+                setSecurityMsg(null);
+              }}
+              className="w-full py-2 text-xs text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 font-medium cursor-pointer"
+            >
+              {showSecurityActions ? "Hide Account Security" : "Account Security & Sessions"}
+            </button>
+
+            {showSecurityActions && (
+              <div className="bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 space-y-3">
+                {securityErr && (
+                  <p className="text-xs text-red-600 dark:text-red-400">{securityErr}</p>
+                )}
+                {securityMsg && (
+                  <p className="text-xs text-emerald-600 dark:text-emerald-400">{securityMsg}</p>
+                )}
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
+                    Change Password
+                  </label>
+                  <input
+                    type="password"
+                    value={currentPw}
+                    onChange={(e) => setCurrentPw(e.target.value)}
+                    placeholder="Current password"
+                    className="w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg py-1.5 px-3 text-xs"
+                  />
+                  <input
+                    type="password"
+                    value={newPw}
+                    onChange={(e) => setNewPw(e.target.value)}
+                    placeholder="New password (8-256 chars)"
+                    className="w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg py-1.5 px-3 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setSecurityErr(null);
+                      setSecurityMsg(null);
+                      try {
+                        await changeUserPassword(currentPw, newPw);
+                        setCurrentPw("");
+                        setNewPw("");
+                        setSecurityMsg("Password updated and prior sessions revoked.");
+                      } catch (e) {
+                        setSecurityErr(e instanceof Error ? e.message : "Password change failed.");
+                      }
+                    }}
+                    className="w-full py-2 bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 rounded-lg text-xs font-semibold cursor-pointer"
+                  >
+                    Update Password
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setSecurityErr(null);
+                    try {
+                      await logoutAllSessions();
+                    } catch (e) {
+                      setSecurityErr(e instanceof Error ? e.message : "Failed to revoke sessions.");
+                    }
+                  }}
+                  className="w-full py-2 border border-zinc-300 dark:border-zinc-700 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                >
+                  Revoke All Sessions & Sign Out
+                </button>
+
+                <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+                  <label className="block text-[11px] font-semibold text-red-600 dark:text-red-400">
+                    Delete Account Permanently
+                  </label>
+                  <input
+                    type="password"
+                    value={deletePw}
+                    onChange={(e) => setDeletePw(e.target.value)}
+                    placeholder="Confirm password to delete account"
+                    className="w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg py-1.5 px-3 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setSecurityErr(null);
+                      try {
+                        await deleteAccount(deletePw);
+                        setDeletePw("");
+                      } catch (e) {
+                        setSecurityErr(e instanceof Error ? e.message : "Account deletion failed.");
+                      }
+                    }}
+                    className="w-full py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-semibold cursor-pointer"
+                  >
+                    Delete Account
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

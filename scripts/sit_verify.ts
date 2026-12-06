@@ -237,15 +237,22 @@ async function runUnitTests() {
 
 async function runServerSitTests() {
   const originalCwd = process.cwd();
+  const prevAiUserLimit = process.env.AI_USER_LIMIT_PER_MIN;
+  const prevAiRouteLimit = process.env.AI_ROUTE_LIMIT_PER_MIN;
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "commutenews-sit-"));
   process.env.NODE_ENV = "test";
+  process.env.AI_USER_LIMIT_PER_MIN = "50";
+  process.env.AI_ROUTE_LIMIT_PER_MIN = "50";
   process.chdir(tmpDir);
 
   let server: http.Server | null = null;
+  let closeApp: (() => Promise<void>) | null = null;
 
   try {
     const { createApp } = await import("../server");
-    const app = await createApp();
+    const created = await createApp({ dataDir: path.join(tmpDir, "data") });
+    const app = created.app;
+    closeApp = created.close;
 
     server = await new Promise<http.Server>((resolve) => {
       const s = app.listen(0, "127.0.0.1", () => resolve(s));
@@ -254,7 +261,13 @@ async function runServerSitTests() {
     const port = (server.address() as AddressInfo).port;
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    // 1. x-powered-by disabled & /api/* 404 returns JSON
+    // 1. x-powered-by disabled, /healthz ok, & /api/* 404 returns JSON
+    const healthRes = await fetch(`${baseUrl}/healthz`);
+    assert.equal(healthRes.status, 200);
+    const healthJson = (await healthRes.json()) as { status: string; storage: string };
+    assert.equal(healthJson.status, "ok");
+    assert.equal(healthJson.storage, "ok");
+
     const notFoundRes = await fetch(`${baseUrl}/api/does-not-exist`);
     assert.equal(notFoundRes.status, 404);
     assert.equal(notFoundRes.headers.get("x-powered-by"), null);
@@ -323,7 +336,8 @@ async function runServerSitTests() {
     const badTokenSync = await fetch(`${baseUrl}/api/sync/get`, {
       headers: { Authorization: "Bearer tampered.token" },
     });
-    assert.equal(badTokenSync.status, 403);
+    assert.equal(badTokenSync.status, 401);
+    assert.match(badTokenSync.headers.get("www-authenticate") || "", /Bearer/);
 
     const invalidSyncPayload = await fetch(`${baseUrl}/api/sync/save`, {
       method: "POST",
@@ -342,11 +356,14 @@ async function runServerSitTests() {
         Authorization: `Bearer ${loginBody.token}`,
       },
       body: JSON.stringify({
-        articles: [{ bad: true }],
-        playlists: [],
-        progress: [],
-        queue: [],
-        preferences: {},
+        baseRev: 0,
+        data: {
+          articles: [{ bad: true }],
+          playlists: [],
+          progress: [],
+          queue: [],
+          preferences: {},
+        },
       }),
     });
     assert.equal(malformedItemSyncPayload.status, 400);
@@ -371,18 +388,62 @@ async function runServerSitTests() {
         "Content-Type": "application/json",
         Authorization: `Bearer ${loginBody.token}`,
       },
-      body: JSON.stringify(samplePayload),
+      body: JSON.stringify({ baseRev: 0, data: samplePayload }),
     });
     assert.equal(saveSync.status, 200);
+    const saveBody = (await saveSync.json()) as { rev: number; updatedAt: string };
+    assert.equal(saveBody.rev, 1);
+
+    const staleSaveSync = await fetch(`${baseUrl}/api/sync/save`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${loginBody.token}`,
+      },
+      body: JSON.stringify({ baseRev: 0, data: samplePayload }),
+    });
+    assert.equal(staleSaveSync.status, 409);
+    const conflictBody = (await staleSaveSync.json()) as {
+      code: string;
+      serverRev: number;
+      snapshot: typeof samplePayload;
+    };
+    assert.equal(conflictBody.code, "SYNC_CONFLICT");
+    assert.equal(conflictBody.serverRev, 1);
+    assert.deepEqual(conflictBody.snapshot.queue, ["seed-1"]);
 
     const getSync = await fetch(`${baseUrl}/api/sync/get`, {
       headers: { Authorization: `Bearer ${loginBody.token}` },
     });
     assert.equal(getSync.status, 200);
-    const synced = (await getSync.json()) as typeof samplePayload;
-    assert.deepEqual(synced.queue, ["seed-1"]);
+    const synced = (await getSync.json()) as {
+      rev: number;
+      updatedAt: string;
+      data: typeof samplePayload;
+    };
+    assert.equal(synced.rev, 1);
+    assert.deepEqual(synced.data.queue, ["seed-1"]);
 
-    // 5. SSRF protection across IPv4, IPv6, metadata hostnames, and non-HTTP schemes
+    // 5. Unauthenticated AI routes fail closed with 401
+    for (const aiEndpoint of [
+      "/api/articles/extract",
+      "/api/articles/summarize",
+      "/api/articles/search-news",
+      "/api/articles/tts",
+    ]) {
+      const unauthAiRes = await fetch(`${baseUrl}${aiEndpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      assert.equal(
+        unauthAiRes.status,
+        401,
+        `Expected 401 on unauthenticated ${aiEndpoint}, got ${unauthAiRes.status}`,
+      );
+    }
+
+    // 6. SSRF protection across IPv4, IPv6, metadata hostnames, and non-HTTP schemes
     const ssrfTargets = [
       "file:///etc/passwd",
       "http://127.0.0.1:3000/api/sync/get",
@@ -399,7 +460,10 @@ async function runServerSitTests() {
     for (const target of ssrfTargets) {
       const ssrfRes = await fetch(`${baseUrl}/api/articles/extract`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${loginBody.token}`,
+        },
         body: JSON.stringify({ url: target }),
       });
       assert.equal(
@@ -409,39 +473,80 @@ async function runServerSitTests() {
       );
     }
 
-    // 6. Input length validation on AI routes
+    // 7. Input length validation on AI routes
     const oversizedUrl = await fetch(`${baseUrl}/api/articles/extract`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${loginBody.token}`,
+      },
       body: JSON.stringify({ url: `https://example.com/${"a".repeat(2000)}` }),
     });
     assert.equal(oversizedUrl.status, 400);
 
     const oversizedText = await fetch(`${baseUrl}/api/articles/summarize`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "a".repeat(50001) }),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${loginBody.token}`,
+      },
+      body: JSON.stringify({ text: "a".repeat(20001) }),
     });
     assert.equal(oversizedText.status, 413);
 
     const oversizedQuery = await fetch(`${baseUrl}/api/articles/search-news`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${loginBody.token}`,
+      },
       body: JSON.stringify({ query: "q".repeat(201) }),
     });
     assert.equal(oversizedQuery.status, 400);
 
     const oversizedTts = await fetch(`${baseUrl}/api/articles/tts`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "t".repeat(10001) }),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${loginBody.token}`,
+      },
+      body: JSON.stringify({ text: "t".repeat(5001) }),
     });
     assert.equal(oversizedTts.status, 413);
+
+    const badVoiceTts = await fetch(`${baseUrl}/api/articles/tts`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${loginBody.token}`,
+      },
+      body: JSON.stringify({ text: "Hello world", voiceName: "BogusVoice" }),
+    });
+    assert.equal(badVoiceTts.status, 400);
+    const badVoiceJson = (await badVoiceTts.json()) as { code: string };
+    assert.equal(badVoiceJson.code, "INVALID_VOICE");
+
+    const badSpeedTts = await fetch(`${baseUrl}/api/articles/tts`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${loginBody.token}`,
+      },
+      body: JSON.stringify({ text: "Hello world", voiceName: "Zephyr", speed: 5 }),
+    });
+    assert.equal(badSpeedTts.status, 400);
   } finally {
+    if (prevAiUserLimit === undefined) delete process.env.AI_USER_LIMIT_PER_MIN;
+    else process.env.AI_USER_LIMIT_PER_MIN = prevAiUserLimit;
+    if (prevAiRouteLimit === undefined) delete process.env.AI_ROUTE_LIMIT_PER_MIN;
+    else process.env.AI_ROUTE_LIMIT_PER_MIN = prevAiRouteLimit;
     if (server) {
       await new Promise<void>((resolve, reject) => {
         server!.close((err) => (err ? reject(err) : resolve()));
       });
+    }
+    if (closeApp) {
+      await closeApp();
     }
     process.chdir(originalCwd);
     fs.rmSync(tmpDir, { recursive: true, force: true });

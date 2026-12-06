@@ -30,11 +30,20 @@ interface AuthResponse {
   token: string;
 }
 
+/** Shape of a successful password-change response from `/api/auth/change-password`. */
+interface ChangePasswordResponse {
+  success: boolean;
+  username: string;
+  token: string;
+}
+
 /** Shape of a successful summarization response from `/api/articles/*`. */
 interface SummarizeResponse {
   title: string;
   author?: string;
   summary: string;
+  source?: "fetched" | "grounded";
+  sources?: GroundedSource[];
 }
 
 /** A single grounded web source citation returned with search results. */
@@ -47,7 +56,7 @@ export interface GroundedSource {
 
 /**
  * Shape of the response from `POST /api/articles/search-news`.
- * Produced by Gemini Search Grounding (`gemini-4-hydrogen`).
+ * Produced by Gemini Search Grounding.
  */
 export interface SearchNewsResponse {
   /** AI-generated headline for the search result. */
@@ -62,7 +71,7 @@ export interface SearchNewsResponse {
 
 /** Shape of the response from `POST /api/articles/tts`. */
 interface TTSResponse {
-  /** Base-64 encoded MP3 audio data. */
+  /** Base-64 encoded audio data. */
   audioBase64: string;
   mimeType?: string;
 }
@@ -90,6 +99,45 @@ export function buildAudioDataUrl(
 interface ApiErrorBody {
   error?: string;
   message?: string;
+  code?: string;
+  serverRev?: number;
+  snapshot?: SyncData | null;
+}
+
+/** Response shape from `POST /api/sync/save`. */
+export interface SyncSaveResponse {
+  rev: number;
+  updatedAt: string;
+}
+
+/** Result union from `GET /api/sync/get` distinguishing empty, auth failure, and server/network unavailability. */
+export type SyncGetResult =
+  | { status: "ok"; rev: number; updatedAt: string; data: SyncData }
+  | { status: "empty"; rev: 0 }
+  | { status: "unauthorized" }
+  | { status: "unavailable" };
+
+/** Typed HTTP error returned when a server endpoint responds with non-2xx. */
+export class ApiHttpError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly retryAfter?: number;
+  readonly body?: ApiErrorBody;
+
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    retryAfter?: number,
+    body?: ApiErrorBody,
+  ) {
+    super(message);
+    this.name = "ApiHttpError";
+    this.status = status;
+    this.code = code;
+    this.retryAfter = retryAfter;
+    this.body = body;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -123,26 +171,32 @@ async function readMaybeJson<T>(res: Response): Promise<T | null> {
 }
 
 /**
- * Extracts a human-readable error message from a non-OK {@link Response},
+ * Extracts structured error details from a non-OK {@link Response},
  * falling back to `fallback` when the body cannot be parsed.
  */
-async function readErrorMessage(
+async function readErrorDetails(
   res: Response,
   fallback: string,
-): Promise<string> {
+): Promise<{
+  message: string;
+  code?: string;
+  retryAfter?: number;
+  body?: ApiErrorBody;
+}> {
   const data = await readMaybeJson<ApiErrorBody>(res);
-  return data?.error || data?.message || fallback;
+  const rawRetryAfter = res.headers.get("retry-after");
+  const parsedRetry = rawRetryAfter ? Number.parseInt(rawRetryAfter, 10) : NaN;
+  return {
+    message: data?.error || data?.message || fallback,
+    code: typeof data?.code === "string" ? data.code : undefined,
+    retryAfter: Number.isFinite(parsedRetry) ? parsedRetry : undefined,
+    body: data ?? undefined,
+  };
 }
 
 /**
  * Sends a `fetch` request and returns the parsed JSON body.
- * Throws a descriptive {@link Error} on network failure or non-2xx status.
- *
- * @template T - Expected shape of the successful JSON response.
- * @param input - Fetch-compatible URL or {@link Request}.
- * @param init - `RequestInit` options (method, headers, body, etc.).
- * @param fallbackError - Human-readable error used when the response body
- *   cannot be parsed.
+ * Throws an {@link ApiHttpError} on non-2xx status or {@link Error} on network failure.
  */
 async function requestJson<T>(
   input: RequestInfo | URL,
@@ -159,10 +213,28 @@ async function requestJson<T>(
   }
 
   if (!res.ok) {
-    throw new Error(await readErrorMessage(res, fallbackError));
+    const details = await readErrorDetails(res, fallbackError);
+    throw new ApiHttpError(
+      details.message,
+      res.status,
+      details.code,
+      details.retryAfter,
+      details.body,
+    );
   }
 
   return readJson<T>(res);
+}
+
+function buildHeaders(token?: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
 }
 
 /**
@@ -188,9 +260,9 @@ export class ApiService {
   /**
    * Registers a new account on `POST /api/auth/register`.
    * @param username - Lowercase username (regex `^[a-z0-9_-]{3,32}$`).
-   * @param password - Plaintext password (hashed server-side with bcrypt).
-   * @returns JWT token and confirmed username on success.
-   * @throws {Error} If the username is taken or validation fails.
+   * @param password - Plaintext password (hashed server-side with PBKDF2-SHA256).
+   * @returns HMAC-SHA256 v1 session token and confirmed username on success.
+   * @throws {ApiHttpError} If the username is taken or validation fails.
    */
   static async register(
     username: string,
@@ -200,10 +272,7 @@ export class ApiService {
       "/api/auth/register",
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
+        headers: buildHeaders(),
         body: JSON.stringify({ username, password }),
       },
       "Registration failed",
@@ -214,8 +283,8 @@ export class ApiService {
    * Authenticates an existing account on `POST /api/auth/login`.
    * @param username - Account username.
    * @param password - Account password.
-   * @returns JWT token and confirmed username on success.
-   * @throws {Error} If credentials are invalid.
+   * @returns HMAC-SHA256 v1 session token and confirmed username on success.
+   * @throws {ApiHttpError} If credentials are invalid.
    */
   static async login(
     username: string,
@@ -225,10 +294,7 @@ export class ApiService {
       "/api/auth/login",
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
+        headers: buildHeaders(),
         body: JSON.stringify({ username, password }),
       },
       "Authentication failed",
@@ -236,45 +302,87 @@ export class ApiService {
   }
 
   /**
-   * Uploads a full data snapshot to `POST /api/sync/save`.
-   * Requires a valid JWT bearer token obtained from {@link login} or
-   * {@link register}.
-   * @param token - JWT bearer token for authentication.
-   * @param data - Full {@link SyncData} snapshot to persist server-side.
-   * @throws {Error} If the device is offline or the request fails.
+   * Rotates password and revokes previous session tokens via `POST /api/auth/change-password`.
    */
-  static async backupData(token: string, data: SyncData): Promise<void> {
+  static async changePassword(
+    token: string,
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<ChangePasswordResponse> {
+    return requestJson<ChangePasswordResponse>(
+      "/api/auth/change-password",
+      {
+        method: "POST",
+        headers: buildHeaders(token),
+        body: JSON.stringify({ currentPassword, newPassword }),
+      },
+      "Password change failed",
+    );
+  }
+
+  /**
+   * Revokes all active session tokens for the authenticated user via `POST /api/auth/logout-all`.
+   */
+  static async logoutAll(token: string): Promise<void> {
+    await requestJson<{ success: boolean }>(
+      "/api/auth/logout-all",
+      {
+        method: "POST",
+        headers: buildHeaders(token),
+        body: JSON.stringify({}),
+      },
+      "Failed to revoke sessions",
+    );
+  }
+
+  /**
+   * Permanently deletes the authenticated user account and server sync snapshot.
+   */
+  static async deleteAccount(token: string, password: string): Promise<void> {
+    await requestJson<{ success: boolean }>(
+      "/api/auth/account",
+      {
+        method: "DELETE",
+        headers: buildHeaders(token),
+        body: JSON.stringify({ password }),
+      },
+      "Account deletion failed",
+    );
+  }
+
+  /**
+   * Uploads a full data snapshot to `POST /api/sync/save` with optimistic locking (`baseRev`).
+   */
+  static async backupData(
+    token: string,
+    baseRev: number,
+    data: SyncData,
+  ): Promise<SyncSaveResponse> {
     if (!isLikelyOnline()) {
       throw new Error(
         "Offline: Sync is queued and will execute when reconnected.",
       );
     }
 
-    await requestJson<{ success: boolean }>(
+    return requestJson<SyncSaveResponse>(
       "/api/sync/save",
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(data),
+        headers: buildHeaders(token),
+        body: JSON.stringify({ baseRev, data }),
       },
       "Backup sync failed",
     );
   }
 
   /**
-   * Downloads the latest data snapshot from `GET /api/sync/get`.
-   * Returns `null` when the device is offline, the request fails, or no
-   * backup exists for the authenticated user.
-   * @param token - JWT bearer token for authentication.
-   * @returns {@link SyncData} on success, or `null` on failure / no data.
+   * Downloads the latest data snapshot envelope from `GET /api/sync/get`.
+   * Explicitly distinguishes `"empty"`, `"unauthorized"`, and `"unavailable"`
+   * so callers never overwrite server state when a read fails.
    */
-  static async getBackupData(token: string): Promise<SyncData | null> {
+  static async getBackupData(token: string): Promise<SyncGetResult> {
     if (!isLikelyOnline()) {
-      return null;
+      return { status: "unavailable" };
     }
 
     let res: Response;
@@ -287,60 +395,84 @@ export class ApiService {
         },
       });
     } catch {
-      return null;
+      return { status: "unavailable" };
+    }
+
+    if (res.status === 401 || res.status === 403) {
+      return { status: "unauthorized" };
     }
 
     if (!res.ok) {
-      return null;
+      return { status: "unavailable" };
     }
 
-    const rawData = await readMaybeJson<unknown>(res);
-    if (
-      !rawData ||
-      typeof rawData !== "object" ||
-      Array.isArray(rawData) ||
-      ("empty" in rawData && Boolean((rawData as { empty?: unknown }).empty))
-    ) {
-      return null;
+    const rawBody = await readMaybeJson<unknown>(res);
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return { status: "unavailable" };
     }
 
-    const candidate = rawData as Partial<SyncData>;
     if (
-      !Array.isArray(candidate.articles) ||
-      !Array.isArray(candidate.playlists) ||
-      !candidate.preferences ||
-      typeof candidate.preferences !== "object"
+      "empty" in rawBody &&
+      Boolean((rawBody as { empty?: unknown }).empty)
     ) {
-      return null;
+      return { status: "empty", rev: 0 };
+    }
+
+    const envelope = rawBody as {
+      rev?: unknown;
+      updatedAt?: unknown;
+      data?: unknown;
+    };
+    const rawSync =
+      envelope.data && typeof envelope.data === "object"
+        ? (envelope.data as Partial<SyncData>)
+        : (rawBody as Partial<SyncData>);
+
+    const rev =
+      typeof envelope.rev === "number" && Number.isInteger(envelope.rev)
+        ? envelope.rev
+        : 1;
+    const updatedAt =
+      typeof envelope.updatedAt === "string" ? envelope.updatedAt : "";
+
+    if (
+      !Array.isArray(rawSync.articles) ||
+      !Array.isArray(rawSync.playlists) ||
+      !rawSync.preferences ||
+      typeof rawSync.preferences !== "object"
+    ) {
+      return { status: "unavailable" };
     }
 
     return {
-      articles: candidate.articles,
-      playlists: candidate.playlists,
-      progress: Array.isArray(candidate.progress) ? candidate.progress : [],
-      preferences: candidate.preferences,
-      queue: Array.isArray(candidate.queue) ? candidate.queue : [],
-      deletedArticles: Array.isArray(candidate.deletedArticles)
-        ? candidate.deletedArticles
-        : undefined,
-      deletedPlaylists: Array.isArray(candidate.deletedPlaylists)
-        ? candidate.deletedPlaylists
-        : undefined,
+      status: "ok",
+      rev,
+      updatedAt,
+      data: {
+        articles: rawSync.articles,
+        playlists: rawSync.playlists,
+        progress: Array.isArray(rawSync.progress) ? rawSync.progress : [],
+        preferences: rawSync.preferences,
+        queue: Array.isArray(rawSync.queue) ? rawSync.queue : [],
+        deletedArticles: Array.isArray(rawSync.deletedArticles)
+          ? rawSync.deletedArticles
+          : undefined,
+        deletedPlaylists: Array.isArray(rawSync.deletedPlaylists)
+          ? rawSync.deletedPlaylists
+          : undefined,
+      },
     };
   }
 
   /**
    * Fetches, extracts, and summarizes a web article via
    * `POST /api/articles/extract`.
-   * The server performs SSRF-safe URL fetching and Gemini summarization.
-   * @param url - Public HTTP/HTTPS URL of the article to import.
-   * @param preferences - User preferences that influence summary style.
-   * @returns AI-generated `title` and `summary` for the article.
-   * @throws {Error} If the device is offline or extraction fails.
    */
   static async extractUrl(
     url: string,
     preferences: UserPreferences,
+    token?: string,
+    allowGrounded = false,
   ): Promise<SummarizeResponse> {
     if (!isLikelyOnline()) {
       throw new Error(
@@ -352,11 +484,8 @@ export class ApiService {
       "/api/articles/extract",
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({ url, preferences }),
+        headers: buildHeaders(token),
+        body: JSON.stringify({ url, preferences, allowGrounded }),
       },
       "Failed to extract and process the website URL.",
     );
@@ -364,16 +493,12 @@ export class ApiService {
 
   /**
    * Summarizes user-provided raw text via `POST /api/articles/summarize`.
-   * @param text - Raw text content to summarize.
-   * @param title - User-provided working title for the brief.
-   * @param preferences - User preferences that influence summary style.
-   * @returns AI-generated `title` and `summary`.
-   * @throws {Error} If the device is offline or summarization fails.
    */
   static async summarizeText(
     text: string,
     title: string,
     preferences: UserPreferences,
+    token?: string,
   ): Promise<SummarizeResponse> {
     if (!isLikelyOnline()) {
       throw new Error("Internet connection required to generate summaries.");
@@ -383,10 +508,7 @@ export class ApiService {
       "/api/articles/summarize",
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
+        headers: buildHeaders(token),
         body: JSON.stringify({ text, title, preferences }),
       },
       "Summarization failed.",
@@ -396,15 +518,11 @@ export class ApiService {
   /**
    * Searches real-time news using Gemini Search Grounding via
    * `POST /api/articles/search-news`.
-   * @param query - Free-text search query (e.g. "AI chip shortage 2025").
-   * @param preferences - User preferences that influence summary style.
-   * @returns Grounded {@link SearchNewsResponse} with title, summary, and
-   *   source citations.
-   * @throws {Error} If the device is offline or search grounding fails.
    */
   static async searchNews(
     query: string,
     preferences: UserPreferences,
+    token?: string,
   ): Promise<SearchNewsResponse> {
     if (!isLikelyOnline()) {
       throw new Error("Internet connection required to search real-time news.");
@@ -414,10 +532,7 @@ export class ApiService {
       "/api/articles/search-news",
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
+        headers: buildHeaders(token),
         body: JSON.stringify({ query, preferences }),
       },
       "Search grounding failed.",
@@ -425,18 +540,13 @@ export class ApiService {
   }
 
   /**
-   * Generates TTS audio via `POST /api/articles/tts` using the
-   * `gemini-3.8-flash-lite-tts` model.
-   * @param text - Text content to synthesize into speech.
-   * @param voiceName - Gemini TTS voice name (e.g. `"Zephyr"`, `"Kore"`).
-   * @param speed - Playback speed multiplier forwarded to the TTS model.
-   * @returns Base-64 encoded audio string and MIME type ready for `HTMLAudioElement`.
-   * @throws {Error} If the device is offline or TTS synthesis fails.
+   * Generates TTS audio via `POST /api/articles/tts`.
    */
   static async generateTTS(
     text: string,
     voiceName: string,
     speed: number,
+    token?: string,
   ): Promise<{ audioBase64: string; mimeType: string }> {
     if (!isLikelyOnline()) {
       throw new Error(
@@ -448,10 +558,7 @@ export class ApiService {
       "/api/articles/tts",
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
+        headers: buildHeaders(token),
         body: JSON.stringify({ text, voiceName, speed }),
       },
       "TTS voice synthesis failed.",

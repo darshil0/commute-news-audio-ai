@@ -511,6 +511,12 @@ export const HomeDashboard: React.FC = () => {
                         {art.title}
                       </h4>
 
+                      {art.source === "grounded" && (
+                        <p className="mt-1 inline-flex items-center gap-1 rounded bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800/70 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">
+                          Summarized from web search, not from the page itself
+                        </p>
+                      )}
+
                       <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1 line-clamp-2 leading-relaxed">
                         {art.summary}
                       </p>

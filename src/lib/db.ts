@@ -277,6 +277,29 @@ class LocalDatabase {
     );
   }
 
+  async getSyncRev(): Promise<number> {
+    try {
+      const rev = await this.withStore<unknown>(
+        "settings",
+        "readonly",
+        (store) => store.get("syncRev"),
+      );
+      return typeof rev === "number" && Number.isInteger(rev) && rev >= 0
+        ? rev
+        : 0;
+    } catch (err) {
+      console.error("getSyncRev failed", err);
+      return 0;
+    }
+  }
+
+  async saveSyncRev(rev: number): Promise<void> {
+    const safeRev = Number.isInteger(rev) && rev >= 0 ? rev : 0;
+    await this.withStore("settings", "readwrite", (store) =>
+      store.put(safeRev, "syncRev"),
+    );
+  }
+
   async clearLibraryData(): Promise<void> {
     const db = await this.initDB();
     await new Promise<void>((resolve, reject) => {
@@ -290,6 +313,7 @@ class LocalDatabase {
       tx.objectStore("audioStore").clear();
       const settingsStore = tx.objectStore("settings");
       settingsStore.put([], "queue");
+      settingsStore.put(0, "syncRev");
       settingsStore.put(
         { deletedArticles: [], deletedPlaylists: [] },
         "tombstones",

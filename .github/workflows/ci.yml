@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run TypeScript type check
+        run: npm run lint
+
+      - name: Run unit and server SIT tests
+        run: npm test
+
+      - name: Build production bundles
+        run: npm run build
+
+      - name: Scan dist for leaked secrets
+        run: npm run check:secrets
+
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
+      - name: Production clean-directory smoke test
+        run: |
+          SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_DIR"' EXIT
+          cp -r dist package.json package-lock.json "$SMOKE_DIR/"
+          cd "$SMOKE_DIR"
+          npm ci --omit=dev
+          if node dist/server.cjs >/dev/null 2>&1; then
+            echo "Expected startup to fail when NODE_ENV/TOKEN_SECRET are unset"
+            exit 1
+          fi
+          NODE_ENV=production TOKEN_SECRET=ci-smoke-test-secret-minimum-32-chars PORT=3199 node dist/server.cjs &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true; rm -rf "$SMOKE_DIR"' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:3199/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:3199/healthz | grep -q '"status":"ok"'
+          curl -fsS http://127.0.0.1:3199/ | grep -qi '<html'

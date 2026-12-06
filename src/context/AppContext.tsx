@@ -20,9 +20,10 @@ import {
   PlaybackState,
   UserProfile,
   TombstoneRecord,
+  SyncData,
 } from "../types";
 import { localDB } from "../lib/db";
-import { ApiService, buildAudioDataUrl } from "../lib/api";
+import { ApiService, ApiHttpError, buildAudioDataUrl } from "../lib/api";
 
 interface AppContextProps {
   articles: Article[];
@@ -39,9 +40,13 @@ interface AppContextProps {
   registerUser: (u: string, p: string) => Promise<void>;
   loginUser: (u: string, p: string) => Promise<void>;
   logoutUser: () => Promise<void>;
+  changeUserPassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  logoutAllSessions: () => Promise<void>;
+  deleteAccount: (password: string) => Promise<void>;
+  handleUnauthorized: () => void;
 
   addArticleText: (title: string, text: string) => Promise<void>;
-  importArticleUrl: (url: string) => Promise<void>;
+  importArticleUrl: (url: string, allowGrounded?: boolean) => Promise<void>;
   addGroundedArticle: (
     title: string,
     category: string,
@@ -109,14 +114,14 @@ function clearAllCachedAudioElements(): void {
 function pruneTombstones(
   map: Map<string, string>,
 ): TombstoneRecord[] {
-  const cutoffMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const cutoffMs = Date.now() - 90 * 24 * 60 * 60 * 1000;
   const entries = Array.from(map.entries())
     .filter(([, deletedAt]) => {
       const ts = new Date(deletedAt).getTime();
       return Number.isFinite(ts) && ts >= cutoffMs;
     })
     .sort((a, b) => new Date(b[1]).getTime() - new Date(a[1]).getTime())
-    .slice(0, 500);
+    .slice(0, 1000);
   map.clear();
   for (const [id, deletedAt] of entries) {
     map.set(id, deletedAt);
@@ -279,14 +284,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         createdAt: string;
       }) => new Date(item.updatedAt || item.createdAt).getTime() || 0;
 
+      const remote = await ApiService.getBackupData(profile.token);
+      if (remote.status === "unauthorized") {
+        if (userProfileRef.current) {
+          userProfileRef.current = null;
+          setUserProfile(null);
+          localPrefsDirtyRef.current = false;
+          analyticsEvent("Auth", "SessionExpired");
+        }
+        return false;
+      }
+      if (remote.status === "unavailable") {
+        return false;
+      }
+
       let mergedArticles = [...articlesRef.current];
       let mergedPlaylists = [...playlistsRef.current];
       let mergedProgress = [...progressRef.current];
       let mergedPreferences = { ...preferencesRef.current };
 
-      const remoteData = await ApiService.getBackupData(profile.token);
-
-      if (remoteData) {
+      const mergeRemoteSnapshot = async (remoteData: SyncData) => {
         if (Array.isArray(remoteData.deletedArticles)) {
           for (const tomb of remoteData.deletedArticles) {
             const existingDel = deletedArticlesRef.current.get(tomb.id);
@@ -323,7 +340,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           return delTs >= itemTs;
         };
 
-        // Remove any local articles invalidated by newer remote tombstones
         const survivingLocalArticles: Article[] = [];
         for (const localArt of mergedArticles) {
           if (
@@ -462,24 +478,73 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         setArticles(mergedArticles);
         setPlaylists(mergedPlaylists);
         setProgress(mergedProgress);
+      };
+
+      if (remote.status === "ok") {
+        await mergeRemoteSnapshot(remote.data);
       }
 
-      const { deletedArticles, deletedPlaylists } = await persistTombstones();
-      await ApiService.backupData(profile.token, {
-        articles: mergedArticles,
-        playlists: mergedPlaylists,
-        progress: mergedProgress,
-        preferences: mergedPreferences,
-        queue: playbackStateRef.current.queue.filter(
-          (id) => !deletedArticlesRef.current.has(id),
-        ),
-        deletedArticles,
-        deletedPlaylists,
-      });
+      const buildSyncPayload = async (): Promise<SyncData> => {
+        const { deletedArticles, deletedPlaylists } = await persistTombstones();
+        return {
+          articles: mergedArticles,
+          playlists: mergedPlaylists,
+          progress: mergedProgress,
+          preferences: mergedPreferences,
+          queue: playbackStateRef.current.queue.filter(
+            (id) => !deletedArticlesRef.current.has(id),
+          ),
+          deletedArticles,
+          deletedPlaylists,
+        };
+      };
 
+      let baseRev = remote.status === "ok" ? remote.rev : 0;
+      const initialPayload = await buildSyncPayload();
+      let saved;
+      try {
+        saved = await ApiService.backupData(
+          profile.token,
+          baseRev,
+          initialPayload,
+        );
+      } catch (err) {
+        if (err instanceof ApiHttpError && err.status === 409) {
+          const conflictBody = err.body;
+          if (conflictBody?.snapshot) {
+            await mergeRemoteSnapshot(conflictBody.snapshot);
+          }
+          if (
+            typeof conflictBody?.serverRev === "number" &&
+            Number.isInteger(conflictBody.serverRev)
+          ) {
+            baseRev = conflictBody.serverRev;
+            const retryPayload = await buildSyncPayload();
+            saved = await ApiService.backupData(
+              profile.token,
+              baseRev,
+              retryPayload,
+            );
+          } else {
+            throw err;
+          }
+        } else {
+          throw err;
+        }
+      }
+
+      await localDB.saveSyncRev(saved.rev);
       localPrefsDirtyRef.current = false;
       synced = true;
     } catch (err) {
+      if (err instanceof ApiHttpError && err.status === 401) {
+        if (userProfileRef.current) {
+          userProfileRef.current = null;
+          setUserProfile(null);
+          localPrefsDirtyRef.current = false;
+          analyticsEvent("Auth", "SessionExpired");
+        }
+      }
       console.warn("Sync failed:", err);
       synced = false;
     } finally {
@@ -490,7 +555,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     }
     return synced;
-  }, [persistTombstones]);
+  }, [analyticsEvent, persistTombstones]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -746,6 +811,88 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     analyticsEvent("Auth", "Logout");
   }, [analyticsEvent]);
 
+  const handleUnauthorized = useCallback(() => {
+    if (userProfileRef.current) {
+      userProfileRef.current = null;
+      setUserProfile(null);
+      localPrefsDirtyRef.current = false;
+      analyticsEvent("Auth", "SessionExpired");
+    }
+  }, [analyticsEvent]);
+
+  const changeUserPassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      const profile = userProfileRef.current;
+      if (!profile) {
+        throw new Error("Please sign in to change your password.");
+      }
+      try {
+        const res = await ApiService.changePassword(
+          profile.token,
+          currentPassword,
+          newPassword,
+        );
+        const updatedProfile: UserProfile = {
+          username: res.username,
+          token: res.token,
+        };
+        userProfileRef.current = updatedProfile;
+        setUserProfile(updatedProfile);
+        analyticsEvent("Auth", "ChangePassword");
+      } catch (err) {
+        if (err instanceof ApiHttpError && err.status === 401) {
+          if (err.code === "INVALID_TOKEN" || err.code === "TOKEN_REVOKED") {
+            handleUnauthorized();
+          }
+        }
+        throw err;
+      }
+    },
+    [analyticsEvent, handleUnauthorized],
+  );
+
+  const logoutAllSessions = useCallback(async () => {
+    const profile = userProfileRef.current;
+    if (!profile) return;
+    try {
+      await ApiService.logoutAll(profile.token);
+    } catch (err) {
+      if (!(err instanceof ApiHttpError && err.status === 401)) {
+        throw err;
+      }
+    }
+    await logoutUser();
+    analyticsEvent("Auth", "LogoutAll");
+  }, [analyticsEvent, logoutUser]);
+
+  const deleteAccount = useCallback(
+    async (password: string) => {
+      const profile = userProfileRef.current;
+      if (!profile) {
+        throw new Error("Please sign in to delete your account.");
+      }
+      await ApiService.deleteAccount(profile.token, password);
+      await logoutUser();
+      deletedArticlesRef.current.clear();
+      deletedPlaylistsRef.current.clear();
+      articlesRef.current = [];
+      playlistsRef.current = [];
+      progressRef.current = [];
+      setArticles([]);
+      setPlaylists([]);
+      setProgress([]);
+      setPlaybackState((prev) => ({
+        ...prev,
+        queue: [],
+        currentArticleId: null,
+        isPlaying: false,
+      }));
+      await localDB.clearAll();
+      analyticsEvent("Auth", "DeleteAccount");
+    },
+    [analyticsEvent, logoutUser],
+  );
+
   const addArticleText = useCallback(
     async (title: string, text: string) => {
       setIsLoading(true);
@@ -754,6 +901,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           text,
           title,
           preferencesRef.current,
+          userProfileRef.current?.token,
         );
         const nowIso = new Date().toISOString();
         const newArticle: Article = {
@@ -776,30 +924,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         setArticles(articlesRef.current);
         analyticsEvent("Article", "AddText", newArticle.title);
         scheduleSync();
+      } catch (err) {
+        if (err instanceof ApiHttpError && err.status === 401) {
+          handleUnauthorized();
+        }
+        throw err;
       } finally {
         setIsLoading(false);
       }
     },
-    [analyticsEvent, scheduleSync],
+    [analyticsEvent, handleUnauthorized, scheduleSync],
   );
 
   const importArticleUrl = useCallback(
-    async (url: string) => {
+    async (url: string, allowGrounded = false) => {
       setIsLoading(true);
       try {
         const extractResult = await ApiService.extractUrl(
           url,
           preferencesRef.current,
+          userProfileRef.current?.token,
+          allowGrounded,
         );
         const nowIso = new Date().toISOString();
+        const isGrounded = extractResult.source === "grounded";
         const newArticle: Article = {
           id: `art-${crypto.randomUUID()}`,
           title: extractResult.title || "Extracted Article",
           author: extractResult.author,
           summary: extractResult.summary,
           url,
+          source: extractResult.source ?? "fetched",
+          sources: extractResult.sources,
           category: "Imported Feed",
-          tags: ["URL Import"],
+          tags: isGrounded ? ["URL Import", "Search Grounding"] : ["URL Import"],
           voiceName: preferencesRef.current.voiceName,
           isDownloaded: false,
           isSaved: true,
@@ -813,11 +971,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         setArticles(articlesRef.current);
         analyticsEvent("Article", "ImportURL", newArticle.title);
         scheduleSync();
+      } catch (err) {
+        if (err instanceof ApiHttpError && err.status === 401) {
+          handleUnauthorized();
+        }
+        throw err;
       } finally {
         setIsLoading(false);
       }
     },
-    [analyticsEvent, scheduleSync],
+    [analyticsEvent, handleUnauthorized, scheduleSync],
   );
 
   const addGroundedArticle = useCallback(
@@ -979,6 +1142,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           article.summary,
           article.voiceName,
           1.0,
+          userProfileRef.current?.token,
         );
         await localDB.saveAudio(id, audioBase64);
         if (audioElementsCache[id]) {
@@ -1003,14 +1167,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         scheduleSync();
       } catch (err) {
         console.error("Audio download failed", err);
+        if (err instanceof ApiHttpError && err.status === 401) {
+          handleUnauthorized();
+        }
         const message =
-          "Could not download audio. Check internet connection.";
+          err instanceof ApiHttpError && err.status === 401
+            ? "Sign in on the Profile tab to download AI voice audio."
+            : "Could not download audio. Check internet connection.";
         setPlaybackState((prev) => ({ ...prev, playbackError: message }));
         clearPlaybackErrorLater(message);
         throw new Error(message);
       }
     },
-    [analyticsEvent, clearPlaybackErrorLater, scheduleSync],
+    [
+      analyticsEvent,
+      clearPlaybackErrorLater,
+      handleUnauthorized,
+      scheduleSync,
+    ],
   );
 
   const createPlaylist = useCallback(
@@ -1461,9 +1635,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
                 article.summary,
                 article.voiceName,
                 1.0,
+                userProfileRef.current?.token,
               );
               audioSrc = buildAudioDataUrl(audioBase64, mimeType);
-            } catch {
+            } catch (err) {
+              if (err instanceof ApiHttpError && err.status === 401) {
+                handleUnauthorized();
+              }
               playWithSpeechSynthesis(article);
               return;
             }
@@ -1510,6 +1688,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     },
     [
       analyticsEvent,
+      handleUnauthorized,
       playWithSpeechSynthesis,
       startTrackingProgress,
       togglePlayPause,
@@ -1870,6 +2049,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       registerUser,
       loginUser,
       logoutUser,
+      changeUserPassword,
+      logoutAllSessions,
+      deleteAccount,
+      handleUnauthorized,
       addArticleText,
       importArticleUrl,
       addGroundedArticle,
@@ -1914,6 +2097,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       registerUser,
       loginUser,
       logoutUser,
+      changeUserPassword,
+      logoutAllSessions,
+      deleteAccount,
+      handleUnauthorized,
       addArticleText,
       importArticleUrl,
       addGroundedArticle,
