@@ -4,6 +4,25 @@ This document records the end-to-end repository audits, quality verifications, v
 
 ---
 
+## [Audit Log - 2026-12-06] (Desktop Global Keyboard Shortcuts)
+
+### 👨‍💻 Auditing Engineer
+- **Agent**: AI Studio Coding Agent
+
+### 🔍 Context & Scope
+- **Task**: Add accessible desktop global keyboard shortcut support (`Space` play/pause, `N`/`P` track skip, `J`/`K` tab switching, `?` help modal, `Escape` dismissal) with SDD spec alignment and unit verification.
+- **Repository**: CommuteBrief / CommuteNews full-stack SPA.
+
+### 📊 Metric & Status Summary
+- **Files Modified / Added**:
+  - `src/hooks/useKeyboardShortcuts.ts`, `src/App.tsx`, `src/components/PodcastPlayer.tsx`
+  - `scripts/sit_verify.ts`, `specs/SYSTEM_SPEC.md`, `specs/IMPLEMENTATION_PLAN.md`, `specs/VALIDATION_CHECKLIST.md`, `CHANGELOG.md`, `HANDOFF_LOG.md`
+- **Type Checking (`npm run lint` / `tsc --noEmit`)**: PASSED with 0 errors.
+- **Production Build (`npm run build` / `vite + esbuild`)**: PASSED with 0 errors.
+- **Unit & Server SIT Suite (`npm test` / `scripts/sit_verify.ts`)**: PASSED with 0 errors.
+
+---
+
 ## [Audit Log - 2026-12-05] (Comprehensive Code, Security, SDK, Playback, Theme & SIT Audit)
 
 ### 👨‍💻 Auditing Engineer

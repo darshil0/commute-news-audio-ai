@@ -12,6 +12,10 @@ import { AddressInfo } from "node:net";
 
 import { searchAndFilterArticles, scoreArticle, tokenize } from "../src/utils/search";
 import { buildAudioDataUrl } from "../src/lib/api";
+import {
+  getNextTabKey,
+  resolveShortcutAction,
+} from "../src/hooks/useKeyboardShortcuts";
 import { Article } from "../src/types";
 
 async function runUnitTests() {
@@ -77,6 +81,149 @@ async function runUnitTests() {
   assert.equal(
     buildAudioDataUrl("AAAA", "audio/ogg"),
     "data:audio/ogg;base64,AAAA",
+  );
+
+  // 3. Global keyboard shortcut resolver & tab navigation tests
+  const tabs = ["home", "intake", "playlists", "queue", "profile"] as const;
+  assert.equal(getNextTabKey(tabs, "home", 1), "intake");
+  assert.equal(getNextTabKey(tabs, "profile", 1), "home");
+  assert.equal(getNextTabKey(tabs, "home", -1), "profile");
+  assert.equal(getNextTabKey(tabs, "queue", -1), "playlists");
+
+  const baseEvent = {
+    isEditableTarget: false,
+    isInteractiveSpaceTarget: false,
+    activeDialog: "none" as const,
+  };
+
+  assert.equal(
+    resolveShortcutAction({ ...baseEvent, key: " ", code: "Space" }),
+    "toggle_play_pause",
+  );
+  assert.equal(
+    resolveShortcutAction({
+      ...baseEvent,
+      key: " ",
+      code: "Space",
+      isInteractiveSpaceTarget: true,
+    }),
+    null,
+  );
+  assert.equal(
+    resolveShortcutAction({
+      ...baseEvent,
+      key: " ",
+      code: "Space",
+      isEditableTarget: true,
+    }),
+    null,
+  );
+  assert.equal(
+    resolveShortcutAction({ ...baseEvent, key: " ", code: "Space", repeat: true }),
+    null,
+  );
+  assert.equal(
+    resolveShortcutAction({ ...baseEvent, key: " ", code: "Space", ctrlKey: true }),
+    null,
+  );
+  assert.equal(
+    resolveShortcutAction({
+      ...baseEvent,
+      key: " ",
+      code: "Space",
+      defaultPrevented: true,
+    }),
+    null,
+  );
+
+  assert.equal(resolveShortcutAction({ ...baseEvent, key: "n" }), "next_track");
+  assert.equal(resolveShortcutAction({ ...baseEvent, key: "N" }), "next_track");
+  assert.equal(resolveShortcutAction({ ...baseEvent, key: "p" }), "prev_track");
+  assert.equal(resolveShortcutAction({ ...baseEvent, key: "j" }), "next_tab");
+  assert.equal(resolveShortcutAction({ ...baseEvent, key: "k" }), "prev_tab");
+  assert.equal(
+    resolveShortcutAction({ ...baseEvent, key: "j", metaKey: true }),
+    null,
+  );
+  assert.equal(
+    resolveShortcutAction({ ...baseEvent, key: "n", isEditableTarget: true }),
+    null,
+  );
+  assert.equal(
+    resolveShortcutAction({ ...baseEvent, key: "?", shiftKey: true }),
+    "toggle_help",
+  );
+  assert.equal(
+    resolveShortcutAction({
+      ...baseEvent,
+      key: "?",
+      shiftKey: true,
+      isEditableTarget: true,
+    }),
+    null,
+  );
+
+  // Expanded player allows audio controls & help modal, suppresses background tab switching
+  assert.equal(
+    resolveShortcutAction({
+      ...baseEvent,
+      key: " ",
+      code: "Space",
+      activeDialog: "expanded_player",
+    }),
+    "toggle_play_pause",
+  );
+  assert.equal(
+    resolveShortcutAction({
+      ...baseEvent,
+      key: "n",
+      activeDialog: "expanded_player",
+    }),
+    "next_track",
+  );
+  assert.equal(
+    resolveShortcutAction({
+      ...baseEvent,
+      key: "j",
+      activeDialog: "expanded_player",
+    }),
+    null,
+  );
+
+  // Blocking modal dialogs suppress all background shortcuts
+  assert.equal(
+    resolveShortcutAction({
+      ...baseEvent,
+      key: "n",
+      activeDialog: "other_modal",
+    }),
+    null,
+  );
+  assert.equal(
+    resolveShortcutAction({
+      ...baseEvent,
+      key: "Escape",
+      activeDialog: "shortcuts_help",
+    }),
+    "close_help",
+  );
+  assert.equal(
+    resolveShortcutAction({
+      ...baseEvent,
+      key: "?",
+      shiftKey: true,
+      activeDialog: "shortcuts_help",
+    }),
+    "close_help",
+  );
+  assert.equal(
+    resolveShortcutAction({
+      ...baseEvent,
+      key: " ",
+      code: "Space",
+      activeDialog: "shortcuts_help",
+    }),
+    null,
   );
 }
 

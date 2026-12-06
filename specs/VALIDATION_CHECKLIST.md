@@ -58,6 +58,10 @@ Use this checklist to validate code changes and ensure compliance with the Spec-
   - User registration and login generate JWT tokens anchoring data backup scope (`/api/auth/register`, `/api/auth/login`).
   - Briefs, playlists, and user preferences synchronize seamlessly via Express `/api/sync/save` and `/api/sync/get` endpoints with IndexedDB local persistence.
 
+- [x] **AC-9 (Desktop Global Keyboard Shortcuts)**:
+  - `Space` toggles Play/Pause, `N` skips to the next queued track, `P` skips to the previous track, `J`/`K` switch across navigation tabs, and `?` toggles the Shortcuts Help dialog (`Escape` dismisses).
+  - Shortcuts automatically yield when focus rests inside editable fields, modifier keys or auto-repeat are active, `Space` targets native interactive widgets, or modal dialogs block background navigation.
+
 ---
 
 ## 3. Spec & Documentation Consistency Check

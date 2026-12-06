@@ -18,7 +18,9 @@ This document maps the **CommuteBrief / CommuteNews** codebase components to the
 | `src/components/ProfilePanel.tsx`    | Theme-adaptive settings & voice profile selector (Zephyr, Kore, Charon, Puck, Fenrir) with live preview and inline error banner. | AC-2.1, AC-2.2                         |
 | `src/utils/search.ts`                | High-performance tokenized fuzzy search utility scoring article titles, categories, authors, tags, and summaries. | AC-5.1, AC-5.2                         |
 | `src/lib/db.ts`                      | IndexedDB client wrapper managing durable local persistence for articles, playlists, listening history, and playback progress. | AC-6.1, AC-7.2                         |
-| `scripts/sit_verify.ts`              | Automated unit and Express SIT suite testing search, MIME sniffing, auth/path confinement, sync round-trips, SSRF protections, and AI bounds. | AC-1 to AC-8                           |
+| `src/App.tsx`                        | Top-level application shell, desktop sidebar & mobile navigation, touch swipe tab navigation, theme toggle, global keyboard shortcut wiring, and accessible Shortcuts Help dialog. | AC-9.1, AC-9.2, AC-9.3                 |
+| `src/hooks/useKeyboardShortcuts.ts`  | Pure shortcut action resolver, target/dialog/modifier guard helpers, and global `keydown` listener hook supporting playback (`Space`, `N`, `P`), tab switching (`J`, `K`), and help modal (`?`, `Escape`). | AC-9.1, AC-9.2, AC-9.3                 |
+| `scripts/sit_verify.ts`              | Automated unit and Express SIT suite testing search, MIME sniffing, keyboard shortcut resolution/guards, auth/path confinement, sync round-trips, SSRF protections, and AI bounds. | AC-1 to AC-9                           |
 | `scripts/verify_and_prepare_push.sh` | Automated verification and Git push preparation script executing linting, compilation, git initialization, and staging. | AC-1 to AC-8                           |
 
 ---
@@ -96,6 +98,12 @@ This document maps the **CommuteBrief / CommuteNews** codebase components to the
 - [x] Remove `localStorage` session token persistence in `AppContext.tsx`, fix bi-directional sync timestamps (`updatedAt`) & tombstone tracking, add atomic `playPlaylist()`, wire context `volume` controls, and track `speechElapsedRef` seeking/resuming.
 - [x] Fix remaining UI/theme/accessibility issues: convert `ProfilePanel.tsx` and `src/index.css` completely to emerald-accented light/dark theme parity, replace `window.alert`/`window.confirm` with inline banners and `role="dialog"` modals, fix `QueuePanel.tsx` drag conflicts & unstable keys, fix `PodcastPlayer.tsx` mobile offset & slider `aria-label`s, and sanitize grounded links in `IntakePanel.tsx`.
 - [x] Create `scripts/sit_verify.ts` (`npm test`) and `walkthrough.md` covering automated unit/SIT verification and PoC traces.
+
+### Phase 10: Desktop Global Keyboard Shortcuts & Accessibility (Completed)
+
+- [x] Create `src/hooks/useKeyboardShortcuts.ts` with pure action resolution and target/modifier/dialog safety guards.
+- [x] Integrate global shortcuts (`Space`, `N`, `P`, `J`, `K`, `?`, `Escape`), desktop header trigger, and accessible Keyboard Shortcuts modal in `src/App.tsx`.
+- [x] Add unit assertions covering shortcut resolution and safety guards to `scripts/sit_verify.ts`.
 
 ---
 

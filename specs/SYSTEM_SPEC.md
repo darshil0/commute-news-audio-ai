@@ -33,6 +33,8 @@
    - Offline-first architecture where local IndexedDB operations sync to Express server file storage (`data/sync_{username}.json`) upon network reconnection.
 7. **Haptic Feedback**:
    - Hardware/browser `navigator.vibrate` haptic pulses for tab switches, playback actions, track skips, speed changes, and track completion.
+8. **Desktop Keyboard Shortcuts**:
+   - Global keyboard navigation and audio playback controls (`Space` play/pause, `N` next track, `P` previous track, `J`/`K` tab switching, `?` shortcuts help dialog, `Escape` dialog dismissal) scoped cleanly away from editable inputs, interactive buttons/controls, and blocking modals.
 
 ---
 
@@ -173,6 +175,12 @@ The search engine features a high-performance tokenized fuzzy search implementat
 - **I want** my briefs, playlists, and user preferences to synchronize seamlessly via Express Sync endpoints,
 - **So that** I can switch devices and access my saved audio content anywhere.
 
+### US-8: Desktop Keyboard Navigation & Playback Shortcuts
+
+- **As a** desktop listener,
+- **I want** global keyboard shortcuts to control audio playback, switch navigation tabs, and inspect available keybindings,
+- **So that** I can navigate and control CommuteBrief quickly without relying solely on pointer clicks.
+
 ---
 
 ## 5. Acceptance Criteria
@@ -202,6 +210,9 @@ The search engine features a high-performance tokenized fuzzy search implementat
 | **AC-8.5** | Data Integrity | Diagnostic tests purge temporary progress records and test entries to prevent sync data pollution.                                                                           |
 | **AC-8.6** | UX / Safety    | Permanent deletion of briefs and playlists requires user confirmation to prevent accidental loss.                                                                             |
 | **AC-8.7** | Performance    | Search filtering precomputes relevance scores once per item rather than recomputing inside sorting comparators.                                                               |
+| **AC-9.1** | Accessibility  | Global keyboard shortcuts trigger Play/Pause (`Space`), Next Track (`N`), Previous Track (`P`), Next/Previous Tab (`J`/`K`), and toggle the Shortcuts Help dialog (`?`, dismissed via `Escape`). |
+| **AC-9.2** | Accessibility  | Keyboard shortcuts are suppressed when modifier keys (`Ctrl`/`Meta`/`Alt`) are held, key auto-repeat is active, focus is inside an editable element (`input`, `textarea`, `select`, `contenteditable`), or a modal dialog blocks background actions. |
+| **AC-9.3** | Accessibility  | `Space` prevents default page scrolling only when handled globally and yields to native activation when focus rests on interactive buttons, links, sliders, or ARIA widgets. |
 
 ---
 

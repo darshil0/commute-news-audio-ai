@@ -69,6 +69,9 @@ export const PodcastPlayer: React.FC = () => {
     if (!isExpanded) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (e.defaultPrevented || document.getElementById("shortcuts-dialog")) {
+          return;
+        }
         if (showSpeedMenu || showSleepMenu || showVolumeMenu) {
           setShowSpeedMenu(false);
           setShowSleepMenu(false);

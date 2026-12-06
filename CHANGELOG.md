@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.3] - 2026-12-06
+
+### ⌨️ Desktop Global Keyboard Shortcuts & Accessibility
+
+- **Global Keyboard Shortcuts Hook (`src/hooks/useKeyboardShortcuts.ts`)**: Added pure action resolution and target/dialog/modifier guard logic wired to a window-level `keydown` listener supporting `Space` (play/pause), `N` (next track), `P` (previous track), `J`/`K` (cycle navigation tabs), `?` (toggle Shortcuts Guide), and `Escape` (close guide).
+- **Interactive Control & Modal Isolation**: Suppressed global shortcuts inside editable inputs (`input`, `textarea`, `select`, `contenteditable`), during auto-repeat or modifier chords (`Ctrl`/`Meta`/`Alt`), when `Space` focuses interactive widgets/buttons/sliders, and when modal dialogs are active (`PodcastPlayer` `Escape` handler yields while `#shortcuts-dialog` is open).
+- **Accessible Shortcuts Guide UI (`src/App.tsx`)**: Added a desktop header trigger button (`#shortcuts-help-btn`) and theme-aware `role="dialog"` Shortcuts Guide (`#shortcuts-dialog`) with keyboard cap badges.
+- **Verification**: Added unit assertions for shortcut action resolution, dialog precedence, and tab wrapping in `scripts/sit_verify.ts`; `npm run lint`, `npm test`, and `npm run build` pass cleanly.
+
 ## [1.9.2] - 2026-12-05
 
 ### 🔒 Security, SDK Upgrade, Playback, Theme Parity & SIT Verification
