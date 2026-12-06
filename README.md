@@ -149,6 +149,24 @@ npm run start
 
 ---
 
+## 🤖 Continuous Integration
+
+The GitHub Actions workflow (`.github/workflows/ci.yml`) runs on every push and pull request to `main` and executes, in order:
+
+| Step | Command | Purpose |
+| :--- | :--- | :--- |
+| Install | `npm ci` | Clean, lockfile-exact dependency install on Node.js 22 |
+| Type check | `npm run lint` | Full TypeScript verification with zero errors |
+| Tests | `npm test` | 17 unit tests plus the Express server integration suite |
+| Build | `npm run build` | Production web bundle (`dist/`) and server bundle (`dist/server.cjs`) |
+| Secret scan | `npm run check:secrets` | Scans `dist/` for leaked API key literals or server env identifiers in client bundles |
+| Audit | `npm audit --audit-level=high` | Fails on any known high or critical dependency vulnerability |
+| Smoke test | *inline script* | Boots the built server in a clean directory: verifies it **refuses to start without `TOKEN_SECRET`**, then starts with `NODE_ENV=production` and a 32+ char secret and confirms `/healthz` and the SPA index page respond |
+
+Note: the CI smoke test exercises the production startup behavior — the server intentionally fails fast when `NODE_ENV` is not `development`/`test` and `TOKEN_SECRET` is missing or shorter than 32 characters. Set these in `.env` (see Environment Variables above) when running outside CI.
+
+---
+
 ## 📄 License
 
 This project is licensed under the [License](LICENSE).

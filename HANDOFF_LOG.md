@@ -4,6 +4,35 @@ This document records the end-to-end repository audits, quality verifications, v
 
 ---
 
+## [Audit Log - 2026-12-06] (Dependency Manifest Restoration & CI/CD Pipeline Repair - v2.0.0)
+
+### 👨‍💻 Auditing Engineer
+- **Agent**: AI Studio Coding Agent
+
+### 🔍 Context & Scope
+- **Task**: Fix the dev-server startup crash (`ERR_MODULE_NOT_FOUND`) caused by four packages imported in `server.ts` but missing from the dependency manifest, and repair the CI/CD pipeline failures (undefined `check:secrets` npm script, high/critical dependency audit findings).
+- **Repository**: CommuteBrief / CommuteNews full-stack SPA.
+
+### 📊 Metric & Status Summary
+- **Files Modified**:
+  - `package.json` (added `helmet`, `zod`, `@mozilla/readability`, `linkedom` to dependencies; added `check:secrets` script)
+  - `package-lock.json` (dependency additions + `npm audit fix` remediating all high/critical advisories in the Vite dev toolchain and `ws`)
+  - `README.md` (version badge v2.0.0, expanded Environment Variables reference, new Continuous Integration section)
+  - `.env.example` (TOKEN_SECRET 32-char requirement + generator command)
+  - `CHANGELOG.md` (v2.0.0 entry)
+  - `HANDOFF_LOG.md` (this entry)
+- **Type Checking (`npm run lint` / `tsc --noEmit`)**: PASSED with 0 errors.
+- **Unit & Server SIT Suite (`npm test`)**: PASSED (`src/utils/search.test.ts` 17/17 + `scripts/sit_verify.ts`).
+- **Production Build (`npm run build`)**: PASSED (web bundle + `dist/server.cjs`).
+- **Bundle Secret Scan (`npm run check:secrets`)**: PASSED (0 findings).
+- **Dependency Audit (`npm audit --audit-level=high`)**: PASSED (only 2 moderate advisories remain, below the CI gate, via `qs` through `express` 4).
+- **Full local CI parity**: All workflow steps verified green in order (lint → test → build → check:secrets → audit).
+
+### 🏁 Handoff Status
+- **Current State**: Startup blocker resolved; CI pipeline steps all executable and passing locally. Remaining moderate `qs` advisories can be cleared by a future Express 5 upgrade if desired.
+
+---
+
 ## [Audit Log - 2026-12-06] (Search, Backend Hardening, Sync Isolation & UI Remediation - v1.9.4)
 
 ### 👨‍💻 Auditing Engineer
