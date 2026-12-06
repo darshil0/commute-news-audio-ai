@@ -2,266 +2,301 @@
 
 All notable changes to this project will be documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.0] - 2026-12-06
+## [Unreleased]
 
-### 📦 Dependency Manifest Fix
+## [2.0.0] - 2026-12-05
 
-- **Missing Server Dependencies (`package.json`)**: Added `helmet`, `zod`, `@mozilla/readability`, and `linkedom` to `dependencies`. These were imported by `server.ts` (security headers, input validation, article extraction, HTML parsing) but absent from the package manifest, causing `npm run dev` to crash at startup with `ERR_MODULE_NOT_FOUND`.
-- **Verification**: `npm run lint`, `npm test` (17 unit tests + Express SIT suite), and `npm run build` (web + server bundle) all pass after the fix.
-- **CI Pipeline (`package.json`, `.github/workflows/ci.yml`)**: Added the missing `check:secrets` npm script (secret-leak scan over `dist/`) referenced by the CI workflow, and applied `npm audit fix` to resolve all high/critical dependency vulnerabilities (Vite dev toolchain and `ws`).
+### Security
 
-## [1.9.4] - 2026-12-06
+- **[BREAKING] Authenticated AI routes**: `/api/articles/extract`, `/summarize`, `/search-news` and `/tts` now require a bearer token and enforce per-user quotas (`AI_USER_LIMIT_PER_MIN`, `AI_USER_LIMIT_PER_DAY`). Anonymous access is available only with `ALLOW_ANON_AI=true`, under stricter per-IP limits.
+- **[BREAKING] Token format and status codes**: Tokens now carry `{sub, iat, exp, tv, v}`, expire after `AUTH_TOKEN_TTL_DAYS`, and are bound to a per-user token version. Tokens in the old format are rejected, so all users must sign in again. Authentication failures return `401` with `WWW-Authenticate: Bearer` instead of `403`.
+- **[BREAKING] Password hashing upgrade**: Passwords use async key derivation with per-user stored parameters. Legacy records (`pbkdf2Sync`, 100000 iterations) are upgraded on the user's next successful login.
+- **Login hardening**: Reserved usernames (`__proto__`, `constructor`, `prototype`) are rejected, users are stored in a prototype-safe structure, and unknown users get a dummy hash and the same `401` as a wrong password.
+- **SSRF protection**: Address filtering now uses `net.BlockList` with full IPv4 and IPv6 reserved ranges, including IPv4-mapped forms. URLs with credentials and ports outside `ALLOWED_FETCH_PORTS` are rejected, and fetches have a 10 s total deadline and a content-type allowlist.
+- **Prompt-injection hardening**: Source text is wrapped in `<source_text>` and handled as untrusted data. User-controlled strings are never placed in system instructions.
+- **Rate limiting**: Keys are `name:identity` rather than request path, routing is case-sensitive and strict, the store is a bounded LRU, and `TRUST_PROXY` defaults to trusting nothing.
+- **Headers and logging**: Added `helmet` with a CSP and `Cache-Control: no-store` on `/api`. Every request gets an `X-Request-Id`, and usernames and IPs are hashed or truncated unless `LOG_PII=true`.
+- **Client bundle**: Added `scripts/check_bundle_secrets.ts` (`npm run check:secrets`), which fails if `dist/` contains `GEMINI_API_KEY` or an `AIza…` key pattern.
 
-### 🔧 Search Fixes, Backend Hardening, Persistent Sync & Player/UI Polish
+### Added
 
-- **Search & Unit Test Suite (`src/utils/search.ts`, `package.json`)**: Stripped leading and trailing punctuation marks in `tokenize()` so queries with punctuation match reliably, and updated `npm test` to run both `src/utils/search.test.ts` (17 tests) and `scripts/sit_verify.ts`.
-- **Server Connection Pinning, Locking & Validation (`server.ts`, `src/lib/api.ts`)**: Failed closed on unresolvable hostnames and pinned validated public IPs during article URL extraction; added per-user write locks around sync file saves, bounded `rateLimitStore`, validated sync item structures and client `getBackupData()` responses, and restricted `buildAudioDataUrl` explicit MIME overrides to `audio/*`.
-- **Persistent Tombstones, Account Isolation & Playback (`src/types.ts`, `src/lib/db.ts`, `src/context/AppContext.tsx`)**: Persisted article and playlist deletion tombstones in IndexedDB across browser reloads, isolated local libraries and cached `<audio>` elements when switching signed-in accounts, cleaned up active progress intervals reliably, and enabled word-offset seeking plus live playback speed updates during offline Web Speech synthesis.
-- **Playlist, Queue, Player, Dashboard & Profile UI Fixes**: Preserved custom playlist track ordering when search is empty, converted playlist cards and mini-player track details to semantic `<button>` elements, fixed `QueuePanel` drag-lockout state via window pointer/drag listeners, auto-collapsed `PodcastPlayer` when the active track is removed, surfaced accurate local vs. cloud sync banners in `HomeDashboard`, and added signup input validation hints in `ProfilePanel`.
-- **Verification**: Extended unit and server verification checks in `scripts/sit_verify.ts`; verified `npm test`, `npm run lint`, and `npm run build` pass with zero errors.
+- **Account endpoints**: `POST /api/auth/change-password`, `POST /api/auth/logout-all`, and `DELETE /api/auth/account`.
+- **Operations**: `GET /healthz`, a central error handler returning `{error, code, requestId}`, a configuration object with model, thinking-level, port, data-directory and limit settings, and retry with backoff and `Retry-After` on Gemini `429`/`500`/`503`.
+- **Registration limits**: `REGISTER_LIMIT_PER_HOUR` and `MAX_USERS`.
+- **Dependencies**: `helmet`, `zod`, `@mozilla/readability`, `linkedom` (runtime), and `cross-env` (development).
+- **Tooling**: Tests are discovered by glob (`src/**/*.test.ts`, `scripts/**/*.test.ts`), and `scripts/sit_verify.ts` still runs. Added a GitHub Actions workflow (`.github/workflows/ci.yml`) and a production smoke test.
+- **Documentation**: README sections for deployment constraints, upgrading, licensing, and logging retention.
 
-## [1.9.3] - 2026-12-06
+### Changed
 
-### ⌨️ Desktop Global Keyboard Shortcuts & Accessibility
+- **[BREAKING] Sync**: The stored sync file is now `{rev, updatedAt, data}`. `POST /api/sync/save` requires `baseRev` and returns `409 SYNC_CONFLICT` (with `serverRev` and `snapshot`) on a stale revision. The client keeps `lastKnownRev` per account, merges using the existing tombstone rules, and retries once.
+- **[BREAKING] Extract response**: `/api/articles/extract` adds `source: "fetched" | "grounded"`. Fetch failures return `502 FETCH_FAILED` unless the request sets `allowGrounded: true`.
+- **Honest AI failures**: Model output is validated with `zod`, and invalid output returns `502 MODEL_OUTPUT_INVALID`. Placeholder text is never returned as a success.
+- **Sync payload validation**: Only validated fields are stored. Tombstones older than 90 days are dropped on save, and at most 1000 are kept per list, which bounds how long an offline device can still receive deletions.
+- **Persistence**: File writes are atomic (write, fsync, rename), stale `*.tmp` files are swept at startup, and read errors other than `ENOENT` now return `500` instead of being treated as empty data.
+- **Startup**: Side effects moved into `createApp(options)`, which returns `{ app, close() }`. `TOKEN_SECRET` is required unless `NODE_ENV` is `development` or `test`.
+- **Production build**: The server no longer imports `vite` at startup, so production does not need dev dependencies.
+- **Naming and docs**: Package renamed to `commutebrief`, npm is the only supported package manager, and `engines.node` is `>=22`. Documentation now describes tokens as HMAC-signed session tokens rather than JWTs.
 
-- **Global Keyboard Shortcuts Hook (`src/hooks/useKeyboardShortcuts.ts`)**: Added pure action resolution and target/dialog/modifier guard logic wired to a window-level `keydown` listener supporting `Space` (play/pause), `N` (next track), `P` (previous track), `J`/`K` (cycle navigation tabs), `?` (toggle Shortcuts Guide), and `Escape` (close guide).
-- **Interactive Control & Modal Isolation**: Suppressed global shortcuts inside editable inputs (`input`, `textarea`, `select`, `contenteditable`), during auto-repeat or modifier chords (`Ctrl`/`Meta`/`Alt`), when `Space` focuses interactive widgets/buttons/sliders, and when modal dialogs are active (`PodcastPlayer` `Escape` handler yields while `#shortcuts-dialog` is open).
-- **Accessible Shortcuts Guide UI (`src/App.tsx`)**: Added a desktop header trigger button (`#shortcuts-help-btn`) and theme-aware `role="dialog"` Shortcuts Guide (`#shortcuts-dialog`) with keyboard cap badges.
-- **Verification**: Added unit assertions for shortcut action resolution, dialog precedence, and tab wrapping in `scripts/sit_verify.ts`; `npm run lint`, `npm test`, and `npm run build` pass cleanly.
+### Removed
+
+- `bun.lock` (use `package-lock.json`).
+- Any `vite.config.ts` definition that inlined secrets into the client bundle.
+
+### Fixed
+
+- **Missing server dependencies**: `helmet`, `zod`, `@mozilla/readability`, and `linkedom` were imported by `server.ts` but missing from `package.json`, so `npm run dev` crashed at startup with `ERR_MODULE_NOT_FOUND`.
+- **CI script**: Added the `check:secrets` script that the CI workflow referenced but `package.json` lacked.
+- **Dependency vulnerabilities**: `npm audit fix` resolved all high and critical findings (Vite toolchain and `ws`).
+- **Verification**: `npm run lint`, `npm test` (17 unit tests plus the Express SIT suite), and `npm run build` pass.
+
+## [1.9.4] - 2026-12-05
+
+### Added
+
+- **Search unit tests**: `npm test` now runs `src/utils/search.test.ts` (17 tests) and `scripts/sit_verify.ts`.
+- **Persistent tombstones**: Article and playlist deletion tombstones are stored in IndexedDB across reloads (`src/types.ts`, `src/lib/db.ts`, `src/context/AppContext.tsx`).
+- **UI hints**: Signup input validation hints in `ProfilePanel`.
+- **Verification**: Extended checks in `scripts/sit_verify.ts`.
+
+### Changed
+
+- **Account isolation**: Local libraries and cached `<audio>` elements are isolated when switching signed-in accounts.
+- **Offline speech**: Word-offset seeking and live playback speed updates work during Web Speech synthesis.
+- **Playlist and queue UI**: Custom track order is preserved when search is empty. Playlist cards and mini-player track details are semantic `<button>` elements. `PodcastPlayer` collapses when its active track is removed, and `HomeDashboard` shows accurate local vs. cloud sync banners.
+- **Server and client validation**: Added per-user write locks around sync saves, a bounded `rateLimitStore`, validated sync item structures and `getBackupData()` responses, and restricted `buildAudioDataUrl` MIME overrides to `audio/*` (`server.ts`, `src/lib/api.ts`).
+
+### Fixed
+
+- **Search tokenizing**: `tokenize()` strips leading and trailing punctuation so queries match reliably (`src/utils/search.ts`).
+- **Connection pinning**: Article URL extraction fails closed on unresolvable hostnames and pins validated public IPs.
+- **Progress intervals**: Active progress intervals are cleaned up reliably.
+- **Queue drag**: `QueuePanel` drag-lockout state is fixed with window pointer and drag listeners.
+
+## [1.9.3] - 2026-12-05
+
+### Added
+
+- **Global keyboard shortcuts** (`src/hooks/useKeyboardShortcuts.ts`): `Space` (play/pause), `N` (next), `P` (previous), `J`/`K` (cycle tabs), `?` (toggle Shortcuts Guide), `Escape` (close guide). The hook has pure action resolution and target, dialog, and modifier guards on a window-level `keydown` listener.
+- **Accessible Shortcuts Guide** (`src/App.tsx`): A desktop header button (`#shortcuts-help-btn`) and a theme-aware `role="dialog"` guide (`#shortcuts-dialog`) with keyboard cap badges.
+- **Tests**: Assertions for shortcut resolution, dialog precedence, and tab wrapping in `scripts/sit_verify.ts`.
+
+### Changed
+
+- **Shortcut isolation**: Shortcuts are suppressed in editable fields (`input`, `textarea`, `select`, `contenteditable`), during auto-repeat or `Ctrl`/`Meta`/`Alt` chords, when `Space` targets interactive widgets, and while modal dialogs are open. The `PodcastPlayer` `Escape` handler yields while `#shortcuts-dialog` is open.
 
 ## [1.9.2] - 2026-12-05
 
-### 🔒 Security, SDK Upgrade, Playback, Theme Parity & SIT Verification
+### Added
 
-- **SDK & Dependency Upgrades**: Upgraded `@google/genai` to `^3.7.0`, `express` to `4`, and `vite` to `6`. Updated server Gemini models to `gemini-4-hydrogen` (summarization, extraction, search grounding) and `gemini-3.8-flash-lite-tts` (`v1beta` `getTtsAI()` client).
-- **Server Security & Atomicity**: Replaced hardcoded `TOKEN_SECRET` dev fallback with `crypto.randomBytes(32).toString("hex")`; added binary `crypto.timingSafeEqual` password checks, 256-char password length cap, `withUsersLock` async mutex, atomic temp-file renames, `baseDir + path.sep` confinement, `isValidSyncPayload`, `/api/*` JSON 404 fallback, `trust proxy`, and extended IPv6/DNS-lookup/redirect SSRF defense.
-- **Audio, State & Bi-Directional Sync Fixes**: Removed `localStorage` token persistence (memory-only tokens); propagated TTS `mimeType` via `buildAudioDataUrl` header sniffing; wired `PodcastPlayer` volume slider to `AppContext`; added atomic `playPlaylist()`, `speechElapsedRef` progress seeking/resuming, immediate ref updates, `updatedAt` timestamps, and deletion tombstones.
-- **UI, Accessibility & Theme Parity**: Refactored `ProfilePanel.tsx` and `src/index.css` to emerald-accented light/dark theme parity; replaced `window.alert`/`window.confirm` with inline alerts and `role="dialog"` modals; fixed `QueuePanel.tsx` drag conflicts and unstable keys; fixed mobile mini-player bottom offset (`bottom-[59px]`), `<textarea rows={3}>`, slider `aria-label`s, and external citation URL sanitization.
-- **Verification & Audit**: Added `scripts/sit_verify.ts` (`npm test`) and `walkthrough.md` covering automated unit/SIT verification and PoC traces.
+- **Verification**: `scripts/sit_verify.ts` (run by `npm test`) and `walkthrough.md` with automated unit/SIT checks and proof-of-concept traces.
+- **Playback**: Atomic `playPlaylist()`, `speechElapsedRef` progress seeking and resuming, `updatedAt` timestamps, and deletion tombstones.
+- **Server safeguards**: `withUsersLock` async mutex, `isValidSyncPayload`, `/api/*` JSON 404 fallback, and `trust proxy`.
+
+### Changed
+
+- **Dependencies and models**: Upgraded `@google/genai` to `^3.7.0`, `express` to `4`, and `vite` to `6`. Server models are now `gemini-4-hydrogen` (summarization, extraction, search grounding) and `gemini-3.8-flash-lite-tts` (`v1beta` `getTtsAI()` client).
+- **Tokens**: Auth tokens are no longer persisted in `localStorage` and are held in memory only.
+- **Audio**: TTS `mimeType` is propagated through `buildAudioDataUrl` header sniffing, and the `PodcastPlayer` volume slider is wired to `AppContext`.
+- **Theme and accessibility**: `ProfilePanel.tsx` and `src/index.css` use emerald-accented light/dark parity. `window.alert` and `window.confirm` are replaced with inline alerts and `role="dialog"` modals. Slider `aria-label`s were added, and the textarea is `rows={3}`.
+
+### Fixed
+
+- **Queue drag**: Drag conflicts and unstable keys in `QueuePanel.tsx`.
+- **Mobile layout**: Mini-player bottom offset (`bottom-[59px]`).
+
+### Security
+
+- Replaced the hardcoded `TOKEN_SECRET` dev fallback with `crypto.randomBytes(32).toString("hex")`.
+- Added `crypto.timingSafeEqual` password checks, a 256-character password cap, atomic temp-file renames, and `baseDir + path.sep` path confinement.
+- Extended SSRF defenses for IPv6, DNS lookups, and redirects.
+- Sanitized external citation URLs.
 
 ## [1.9.1] - 2026-07-27
 
-### 🧹 Codebase Cleanup & Pruning
+### Removed
 
-- **Dead Code & Unused Type Pruning**: Removed unused types (`SettingsKey`, `SettingsStoreShape`) and unused private method (`getStore`) from `src/lib/db.ts`.
-- **Unused Import Removal**: Removed unused Lucide icon imports (`ArrowDown` in `HomeDashboard.tsx`, `Check` in `PlaylistPanel.tsx`, `CheckCircle2`, `Volume2`, `Sparkles` in `ProfilePanel.tsx`) and unused variable (`isOnline` in `PodcastPlayer.tsx`).
-- **Full Code Audit**: Audited all modules across `/src` (`App.tsx`, `AppContext.tsx`, `server.ts`, components, utilities) to verify zero orphaned files, zero dead imports, and 100% type safety.
-- **Verification**: Verified 100% type safety (`npm run lint` / `tsc --noEmit`) and successful production compilation (`npm run build`).
+- **Dead code and imports**: Unused types (`SettingsKey`, `SettingsStoreShape`) and the unused private method `getStore` from `src/lib/db.ts`. Unused Lucide imports (`ArrowDown` in `HomeDashboard.tsx`, `Check` in `PlaylistPanel.tsx`, `CheckCircle2`, `Volume2` and `Sparkles` in `ProfilePanel.tsx`) and the unused `isOnline` variable in `PodcastPlayer.tsx`.
+
+### Changed
+
+- **Audit**: Reviewed all modules under `/src` (`App.tsx`, `AppContext.tsx`, `server.ts`, components, utilities) for orphaned files and dead imports.
+- **Verification**: `npm run lint` (`tsc --noEmit`) and `npm run build` pass.
 
 ## [1.9.0] - 2026-07-27
 
-### 🎨 Theme Awareness, Spec Alignment & Documentation Polish
+### Added
 
-- **Docs vs. Code Architecture Audit**: Audited repository specifications against the codebase implementation. Updated `SYSTEM_SPEC.md`, `IMPLEMENTATION_PLAN.md`, `VALIDATION_CHECKLIST.md`, and `README.md` to accurately document the Express JWT authentication (`/api/auth`) and cross-device sync (`/api/sync/save`, `/api/sync/get`) endpoints backed by server file storage and local IndexedDB persistence (`src/lib/db.ts`).
-- **IntakePanel Theme Refactor**: Updated `IntakePanel.tsx` container, headers, search inputs, mode selector tabs, voiceover settings card, grounded search result preview, and notification banners with full dark & light mode theme support (`bg-white dark:bg-zinc-900`, `text-zinc-900 dark:text-white`, etc.).
-- **PlaylistPanel Theme Refactor**: Transformed `PlaylistPanel.tsx` container, header text, search inputs, playlist cards, cover banner, track queue, drag-and-drop items, and modal dialogs (create/rename) to adapt smoothly to both light and dark themes.
-- **Color Policy Standard Alignment**: Removed prohibited violet and indigo color classes across components (`PodcastPlayer.tsx` album cover gradient and sleep timer triggers, `HomeDashboard.tsx` completed stat icon and listened badges), replacing them with standard `emerald` accent colors.
-- **Navigation Inactive States**: Updated desktop sidebar and mobile bottom navigation in `App.tsx` and `HomeDashboard.tsx` so inactive navigation buttons remain high-contrast and readable in light theme.
-- **Project Badges, License & README Restructuring**: Added root `LICENSE` file, added status badges to `README.md`, replaced raw defect section with a structured `Specification & Maintenance` section linking to `SYSTEM_SPEC.md`, `IMPLEMENTATION_PLAN.md`, and `VALIDATION_CHECKLIST.md`.
-- **Verification**: Verified 100% type safety (`npm run lint` / `tsc --noEmit`) and production compilation (`npm run build`).
+- Root `LICENSE` file and status badges in `README.md`.
+
+### Changed
+
+- **Documentation**: Updated `SYSTEM_SPEC.md`, `IMPLEMENTATION_PLAN.md`, `VALIDATION_CHECKLIST.md`, and `README.md` to match the code, including the Express token authentication (`/api/auth`) and cross-device sync (`/api/sync/save`, `/api/sync/get`) endpoints. The README's defect section was replaced with a `Specification & Maintenance` section.
+- **Theme support**: `IntakePanel.tsx` and `PlaylistPanel.tsx` now support light and dark themes across containers, inputs, cards, modals, and banners.
+- **Color policy**: Violet and indigo classes were replaced with `emerald` in `PodcastPlayer.tsx` and `HomeDashboard.tsx`.
+- **Navigation**: Inactive buttons stay high-contrast in light theme (`App.tsx`, `HomeDashboard.tsx`).
 
 ## [1.8.0] - 2026-07-26
 
-### 📚 Spec-Driven Development & Documentation Alignment
+### Changed
 
-- **Documentation Audit & Sync**: Updated all repository specifications (`SYSTEM_SPEC.md`, `IMPLEMENTATION_PLAN.md`, `VALIDATION_CHECKLIST.md`, and `README.md`) to maintain 100% alignment with current production features.
-- **In-Memory Rate Limiter Memory Sweep (DEF-21)**: Implemented periodic 10-minute sweep in `server.ts` to purge expired IP entries from `rateLimitStore` and eliminate unbounded map growth over time.
-- **Verification Protocol**: Passed all automated lint (`npm run lint`), build (`npm run build`), and SDD validation checklist items.
+- **Documentation sync**: Updated `SYSTEM_SPEC.md`, `IMPLEMENTATION_PLAN.md`, `VALIDATION_CHECKLIST.md`, and `README.md` to match current features.
+
+### Fixed
+
+- **DEF-21**: Added a periodic 10-minute sweep in `server.ts` that purges expired IP entries from `rateLimitStore`, ending unbounded map growth.
 
 ## [1.7.0] - 2026-07-25
 
-### 🛡️ Production Hardening & Audit Resolutions
+### Added
 
-- **Production Secret Enforcer**: Configured mandatory `validateEnvironment()` startup check in `server.ts` that halts execution if `TOKEN_SECRET` is missing in production deployments (`NODE_ENV === "production"`).
-- **Startup Environment Validation**: Added startup environment check for `GEMINI_API_KEY` presence and expected key prefix (`AIza`) to catch misconfigurations before listening.
-- **In-Memory Rate Limiting**: Added sliding-window rate limiters across API routes (60 req/min global, 15 req/min AI routes) returning HTTP 429 status when limit thresholds are exceeded, with an automated 10-minute periodic sweep to purge stale keys.
-- **Input Length Bounds Enforcement**: Enforced character length checks across AI endpoints (`/api/articles/extract` url <= 2000, `/api/articles/summarize` text <= 50,000, `/api/articles/search-news` query <= 200, `/api/articles/tts` text <= 10,000).
-- **Structured Error Logging & Observability**: Implemented `logStructured` for JSON formatted logs with timestamps, levels, request paths, status codes, and masked internal error stack traces.
-- **Auth Log Warning Context**: Added server-side security warnings for failed login attempts while keeping generic `401 Invalid username or password` client responses.
-- **HTML Title & OpenGraph Metadata**: Updated `index.html` title tag to `"CommuteBrief — Smart Commute Audio Briefings"` and configured OpenGraph description meta tags.
-- **Source Control Security**: Updated `.gitignore` to explicitly ignore `data/` and `*.db` files to prevent user databases and session secrets from being committed.
+- **Rate limiting**: In-memory sliding-window limits (60 req/min global, 15 req/min on AI routes) returning `429`, with a 10-minute sweep of stale keys.
+- **Input bounds**: `/api/articles/extract` url <= 2000, `/summarize` text <= 50,000, `/search-news` query <= 200, `/tts` text <= 10,000 characters.
+- **Logging**: `logStructured` JSON logs with timestamps, levels, request paths, status codes, and masked stack traces. Failed logins log a server-side warning while clients still receive a generic `401 Invalid username or password`.
+- **Startup validation**: `validateEnvironment()` halts if `TOKEN_SECRET` is missing in production and checks that `GEMINI_API_KEY` is present with the expected `AIza` prefix.
+- **Metadata**: `index.html` title `"CommuteBrief — Smart Commute Audio Briefings"` and OpenGraph description tags.
+
+### Security
+
+- `.gitignore` now ignores `data/` and `*.db` so user databases and secrets are not committed.
 
 ## [1.6.0] - 2026-07-25
 
-### 🐛 Bugs, Errors, and Defects Fixed
+### Added
 
-- **Model Alignment & Server Port Isolation**:
-  - Standardized backend Gemini API model references in `server.ts` to `gemini-2.5-flash` for article extraction/summarization and `gemini-2.5-flash-preview-tts` for Text-To-Speech synthesis.
-  - Guarded `startServer()` in `server.ts` to prevent automatic port binding during automated test suite runs (`NODE_ENV === "test"`).
-  - Sanitized backend error responses to prevent internal stack trace leakage and added token expiry handling (7-day validity).
-  - Improved extraction and summarization prompts to prevent LLM hallucinations and handled JSON escaping securely.
-- **AppContext Architectural & Memory Leak Fixes**:
-  - Fixed `syncWithServer` data-loss bug by removing premature snapshotting and executing atomic local/server merges.
-  - Resolved memory leak in `deleteArticle` by removing deleted articles from all user playlists and purging `audioElementsCache`.
-  - Converted `setPreferences` into a pure state updater to avoid stale closure race conditions.
-  - Fixed speech synthesis seeking, `playPrev` speech synth playback, and cleared sleep timer intervals cleanly.
-- **PodcastPlayer & Audio Scrubbing Polish**:
-  - Refactored progress seek slider in `PodcastPlayer.tsx` with dedicated `isDragging` and `dragPos` states to prevent playback jitter or haptic spam while dragging.
-  - Fixed 15s skip logic to calculate offset relative to `activePos` preventing stale position jumps.
-  - Added full volume control slider with UI state and adjusted HTML audio element volume dynamically.
-  - Added accessibility dialog semantics (`role="dialog"`, `aria-label="Podcast player overlay"`) and Escape key listener to close the expanded overlay.
-- **PlaylistPanel & HomeDashboard Refinements**:
-  - Fixed drag-and-drop playlist reordering when filter queries are active by mapping filtered indices back to original playlist item indices.
-  - Updated "Listen Now" button in `PlaylistPanel.tsx` to clear current queue and replace it with playlist articles before starting playback.
-  - Added playlist details rename modal dialog allowing users to update playlist name and description dynamically.
-  - Fixed `HomeDashboard.tsx` Continue Listening card light theme styling and raw seconds formatting (`Resume from Xm Ys`).
-  - Added loading state skeleton UI in `HomeDashboard.tsx` during initial data load.
-- **IntakePanel & Accessibility Polish**:
-  - Updated `IntakePanel.tsx` mode switching to clear `successMsg` automatically and added fallback messages for empty grounded search sources.
-  - Updated navigation buttons in `App.tsx` and `HomeDashboard.tsx` to replace `aria-pressed` with `aria-current="page"` and added proper `aria-label` attributes to icon buttons.
-  - Updated modal dialogs across components with `role="dialog"`, `aria-modal="true"`, `aria-labelledby`, and Escape key dismissal listeners.
-- **Adaptive CSS Variables & Dark Mode Refactoring**:
-  - Refactored `src/index.css` and Tailwind configurations to replace hardcoded dark mode colors with CSS custom properties (`--bg-primary`, `--bg-gradient-spot`, `--text-primary`, `--glass-bg`, `--glass-border`, `--scrollbar-track`, `--scrollbar-thumb`) defined on `:root` and `.dark`.
-  - Configured `@custom-variant dark (&:where(.dark, .dark *));` in Tailwind v4 to ensure seamless theme toggling.
-  - Updated global `body`, `.app-shell`, and `.glass-panel` styles to dynamically adapt based on the `.dark` class on the root `<html>` element.
-- **Strict Typing & Spec Compliance Verification**:
-  - Replaced remaining `any` type annotations in `IntakePanel.tsx` `onChange` handlers with explicit `React.ChangeEvent<HTMLSelectElement>` and typed enum values (`SummaryLength`, `SummaryTone`, `VoiceName`).
-  - Removed `as any` type cast in `ProfilePanel.tsx` and fixed invalid Tailwind classes (`zinc-850`, `w-4.5`).
-  - Fixed HTML5 drag-and-drop in `QueuePanel.tsx` for Firefox by setting explicit `e.dataTransfer.setData`, removed dead imports, and adapted hardcoded dark theme classes.
-  - Replaced invalid Tailwind classes (`zinc-750`, `zinc-850`) in `HomeDashboard.tsx` with valid dark scale utilities and light theme fallbacks.
-  - Added comprehensive `aria-label` accessibility attributes to all icon buttons in `PodcastPlayer.tsx` and updated expanded overlay styles for seamless light/dark theme adaptation.
-  - Added strict null and type guards to `tokenize`, `scoreArticle`, and `searchAndFilterArticles` in `src/utils/search.ts` to prevent runtime `TypeError` exceptions.
-  - Executed full linting (`npm run lint`) and production compilation (`npm run build`) passing with zero errors.
-  - Verified 100% type safety (`tsc --noEmit`) and production bundling (`vite build && esbuild server.ts`).
+- **Player**: A volume control slider, a playlist rename modal, and a loading skeleton in `HomeDashboard.tsx`.
+- **Accessibility**: Dialog semantics (`role="dialog"`, `aria-modal`, `aria-labelledby`) and Escape dismissal across modals, `aria-label`s on icon buttons, and `aria-current="page"` on navigation buttons.
+- **Theming**: CSS custom properties (`--bg-primary`, `--bg-gradient-spot`, `--text-primary`, `--glass-bg`, `--glass-border`, `--scrollbar-track`, `--scrollbar-thumb`) on `:root` and `.dark`, with `@custom-variant dark (&:where(.dark, .dark *));` in Tailwind v4.
+
+### Changed
+
+- **Models**: `server.ts` uses `gemini-2.5-flash` for extraction and summarization and `gemini-2.5-flash-preview-tts` for TTS.
+- **Server**: `startServer()` no longer binds a port when `NODE_ENV === "test"`. Error responses no longer leak stack traces, and tokens are valid for 7 days.
+- **Prompts**: Improved extraction and summarization prompts to reduce hallucination, with safer JSON escaping.
+- **Typing**: Replaced remaining `any` annotations in `IntakePanel.tsx` and `ProfilePanel.tsx` with explicit types (`SummaryLength`, `SummaryTone`, `VoiceName`).
+- **Playlist behavior**: "Listen Now" replaces the current queue with the playlist's articles before playing.
+- **Seek slider**: `PodcastPlayer.tsx` uses `isDragging` and `dragPos` state to avoid jitter and haptic spam while dragging.
+
+### Fixed
+
+- **Sync**: `syncWithServer` data loss, by removing premature snapshotting and merging local and server data atomically.
+- **Memory**: `deleteArticle` leak, by removing deleted articles from all playlists and purging `audioElementsCache`.
+- **State**: `setPreferences` is now a pure updater, avoiding stale-closure races.
+- **Speech and timers**: Speech synthesis seeking, `playPrev` speech playback, and sleep timer interval cleanup.
+- **Playback controls**: The 15 s skip is relative to `activePos`.
+- **Drag and drop**: Playlist reordering with an active filter (filtered indices map back to original indices), and Firefox drag-and-drop in `QueuePanel.tsx` via `e.dataTransfer.setData`.
+- **Dashboard**: `HomeDashboard.tsx` Continue Listening light-theme styling and elapsed-time formatting (`Resume from Xm Ys`).
+- **Intake panel**: `IntakePanel.tsx` clears `successMsg` on mode switch and shows a fallback message when grounded search returns no sources.
+- **Styling**: Invalid Tailwind classes (`zinc-750`, `zinc-850`, `w-4.5`) and an `as any` cast in `ProfilePanel.tsx`.
+- **Search**: Null and type guards in `tokenize`, `scoreArticle`, and `searchAndFilterArticles` to prevent runtime `TypeError`s.
+- **Verification**: `npm run lint` (`tsc --noEmit`) and `npm run build` (`vite build && esbuild server.ts`) pass with zero errors.
 
 ## [1.5.0] - 2026-07-24
 
-### Refactored & Code Quality Hardening
+### Changed
 
-- **Strict Typing & Elimination of `any` Casts**:
-  - Replaced raw `any` casts in `server.ts` with explicit internal types (`GroundingChunk`, `VoiceName`, `PartWithInlineData`).
-  - Replaced `any` event handlers and preference casts in `IntakePanel.tsx` and `ProfilePanel.tsx` with strict TypeScript types (`SummaryLength`, `SummaryTone`, `VoiceName`).
-  - Standardized error catching across async operations using `unknown` and a centralized `getErrorMessage` helper function.
-- **Playback Error Auto-Dismissal Fix**:
-  - Wired up `clearPlaybackErrorLater` in `AppContext.tsx` so audio playback and speech synthesis error banners auto-dismiss after 6 seconds and clean up active timers on unmount.
-- **Refactoring & Execution Safety in AppContext**:
-  - Introduced `playArticleRef` in `AppContext.tsx` to resolve circular execution dependencies between `togglePlayPause` and `playArticle`.
-- **Dead Code & Unused Import Removal**:
-  - Removed unused destructured parameters and variables in `server.ts` (`c`, `d`).
-  - Cleaned up unused imports and state variables across `PodcastPlayer.tsx`, `PlaylistPanel.tsx`, `ProfilePanel.tsx`, `QueuePanel.tsx`, and `db.ts`.
-  - Fixed regex escape syntax in `src/utils/search.ts`.
+- **Strict typing**: Replaced `any` casts in `server.ts` with `GroundingChunk`, `VoiceName`, and `PartWithInlineData`, and in `IntakePanel.tsx` and `ProfilePanel.tsx` with `SummaryLength`, `SummaryTone`, and `VoiceName`. Async error handling uses `unknown` and a shared `getErrorMessage` helper.
+- **AppContext**: Added `playArticleRef` to break the circular dependency between `togglePlayPause` and `playArticle`.
+
+### Fixed
+
+- **Error banners**: `clearPlaybackErrorLater` in `AppContext.tsx` auto-dismisses playback and speech errors after 6 seconds and cleans up timers on unmount.
+- **Search regex**: Corrected the regex escape syntax in `src/utils/search.ts`.
+
+### Removed
+
+- Unused parameters and variables in `server.ts` (`c`, `d`), and unused imports and state across `PodcastPlayer.tsx`, `PlaylistPanel.tsx`, `ProfilePanel.tsx`, `QueuePanel.tsx`, and `db.ts`.
 
 ## [1.4.0] - 2026-07-24
 
-### Fixed & Security Hardening
+### Changed
 
-- **Path Traversal Vulnerability Fix**:
-  - Enforced strict character allowlist (`/^[a-z0-9_-]{3,32}$/`) for username registration in `server.ts`.
-  - Added strict path checking (`path.resolve(syncFile).startsWith(path.resolve(DATA_DIR))`) in `/api/sync/save` and `/api/sync/get` to eliminate path traversal risks.
-- **Session Token Security**:
-  - Documented `TOKEN_SECRET` in `.env.example` and added startup validation in `server.ts`.
-- **SSRF Mitigation**:
-  - Added URL scheme check (`http:`, `https:`) and host inspection (`isPrivateOrInternalHost`) to `/api/articles/extract` to block SSRF attempts against loopback, link-local, and RFC 1918/4193 private ranges.
-- **IndexedDB Key Collision Fix**:
-  - Upgraded article and playlist ID generation in `AppContext.tsx` from `Date.now()` to collision-resistant `crypto.randomUUID()`.
-- **Diagnostic Cloud Sync Pollution Fix**:
-  - Added `deleteProgress` method in `src/lib/db.ts` and updated `runDiagnostics` in `ProfilePanel.tsx` to purge temporary test articles and progress entries in a guaranteed `finally` block before cloud sync runs.
-- **Destructive Action Safety**:
-  - Added user confirmation prompts before deleting briefs in `HomeDashboard.tsx` and playlists in `PlaylistPanel.tsx`.
-- **Search Scoring Performance Optimization**:
-  - Optimized `searchAndFilterArticles` in `src/utils/search.ts` to compute relevance scores once per item prior to sorting, eliminating O(N log N) redundant tokenization cycles.
-- **External Link Defense-in-Depth**:
-  - Updated web citation links in `IntakePanel.tsx` to include `rel="noopener noreferrer"`.
+- **Search performance**: `searchAndFilterArticles` computes each item's relevance score once before sorting, removing redundant tokenization.
+- **IDs**: Article and playlist IDs in `AppContext.tsx` use `crypto.randomUUID()` instead of `Date.now()`, fixing IndexedDB key collisions.
+- **Destructive actions**: Confirmation prompts before deleting briefs (`HomeDashboard.tsx`) and playlists (`PlaylistPanel.tsx`).
+
+### Fixed
+
+- **Diagnostics sync pollution**: Added `deleteProgress` to `src/lib/db.ts`, and `runDiagnostics` in `ProfilePanel.tsx` purges temporary test articles and progress entries in a `finally` block before cloud sync.
+
+### Security
+
+- **Path traversal**: Usernames must match `/^[a-z0-9_-]{3,32}$/`, and `/api/sync/save` and `/api/sync/get` check `path.resolve(syncFile).startsWith(path.resolve(DATA_DIR))`.
+- **Session tokens**: Documented `TOKEN_SECRET` in `.env.example` and added startup validation in `server.ts`.
+- **SSRF**: `/api/articles/extract` checks the URL scheme (`http:`, `https:`) and host (`isPrivateOrInternalHost`) to block loopback, link-local, and RFC 1918/4193 ranges.
+- **External links**: Web citation links in `IntakePanel.tsx` include `rel="noopener noreferrer"`.
 
 ## [1.3.0] - 2026-07-24
 
 ### Added
 
-- **Gemini Search Grounding Integration in IntakePanel**:
-  - Integrated `@google/genai` real-time Google Search Grounding (`{ tools: [{ googleSearch: {} }] }`) with model `gemini-3.6-flash`.
-  - Created Express backend endpoint `/api/articles/search-news` returning real-time news summaries grounded by live web sources and citations.
-  - Added "Live Search" tab to `IntakePanel` allowing users to query topics (e.g. SpaceX launches, EV battery breakthroughs, AI industry news) before generating audio summaries.
-  - Displayed grounded search result cards with live web citations, source links, and instant "Add & Play Audio Now" / "Save to Briefs" actions.
-  - Extended `AppContext` with `addGroundedArticle` helper method for saving grounded briefs with tags (`["Search Grounding", "Live News"]`) and source links.
+- **Gemini Search Grounding**: Real-time Google Search Grounding (`{ tools: [{ googleSearch: {} }] }`) with model `gemini-3.6-flash`.
+- **Endpoint**: `/api/articles/search-news` returns real-time news summaries with live web citations.
+- **Live Search tab** in `IntakePanel` for topic queries, with result cards showing citations, source links, and "Add & Play Audio Now" and "Save to Briefs" actions.
+- **Context helper**: `addGroundedArticle` in `AppContext` saves grounded briefs with tags `["Search Grounding", "Live News"]` and source links.
 
 ## [1.2.0] - 2026-07-24
 
 ### Added
 
-- **Spec-Driven Development (SDD) Framework**:
-  - Introduced root `/AGENTS.md` specifying mandatory spec-first development workflows, port constraints, error handling, and agent handoff protocols.
-  - Created `/specs/SYSTEM_SPEC.md` formally defining system purpose, scope, cross-device sync technical architecture (`Article`, `Playlist`, `UserPreferences`), JWT authentication security model, offline-first sync resolution strategies, acceptance criteria (AC-1 to AC-7), non-goals, and validation protocols.
-  - Created `/specs/IMPLEMENTATION_PLAN.md` mapping system architecture components (`server.ts`, `AppContext.tsx`, `PodcastPlayer.tsx`, `search.ts`, `db.ts`) directly to specification criteria and tracking completion phases.
-  - Created `/specs/VALIDATION_CHECKLIST.md` establishing a formal verification protocol for linting, compilation, feature acceptance criteria, and documentation consistency.
-  - Created `/scripts/verify_and_prepare_push.sh` executable script asset for automated linting, compilation, Git repository initialization, and staging.
-  - Updated `/README.md` with a dedicated SDD section explaining the workflow and referencing primary spec files.
+- **Spec-Driven Development framework**: Root `/AGENTS.md` (spec-first workflow, port constraints, error handling, handoff protocols).
+- **`/specs/SYSTEM_SPEC.md`**: System purpose, scope, cross-device sync architecture (`Article`, `Playlist`, `UserPreferences`), the authentication model, offline-first sync resolution, acceptance criteria (AC-1 to AC-7), non-goals, and validation protocols.
+- **`/specs/IMPLEMENTATION_PLAN.md`**: Mapping of `server.ts`, `AppContext.tsx`, `PodcastPlayer.tsx`, `search.ts`, and `db.ts` to specification criteria, with completion phases.
+- **`/specs/VALIDATION_CHECKLIST.md`**: Verification protocol for linting, compilation, feature acceptance, and documentation consistency.
+- **`/scripts/verify_and_prepare_push.sh`**: Automated linting, compilation, Git initialization, and staging.
+- **README**: A dedicated SDD section referencing the primary spec files.
 
 ## [1.1.0] - 2026-07-10
 
 ### Added
 
-- **AI Narrator Voice Customization**:
-  - Implemented 5 distinct voice profiles in the Profile/Settings panel:
-    - **Calm Narrator (Zephyr)**: Deep, reassuring, and professional tone.
-    - **Energetic Host (Kore)**: Bright and enthusiastic morning show feel.
-    - **Mellow Storyteller (Charon)**: Relaxing, slow-paced flow.
-    - **Crisp Newsreader (Puck)**: Sharp, articulation-heavy daily updates.
-    - **Bold Anchor (Fenrir)**: Authoritative and powerful editorial voice.
-  - Added **Live Voice Auditioning**: Users can preview each narrator voice live directly from the Profile screen. The system generates real-time audio clips from the server-side TTS engine.
-- **Granular Playback Speed Control**:
-  - Replaced the simple dropdown speed selection with a custom-styled fluid **Playback Speed Slider** supporting custom speeds ranging from `0.5x` to `2.0x` in fine increments of `0.05x`.
-  - Added a responsive layout wrapper that isolates swipe gesture conflicts using the `.no-swipe` class wrapper.
-  - Introduced **Quick Speed Presets** buttons (`0.5x`, `1.0x`, `1.25x`, `1.5x`, `1.75x`, `2.0x`) for rapid tempo tuning.
-- **Tactile Haptic Feedback Integration**:
-  - Integrated custom tactile haptic vibration triggers via `navigator.vibrate` (with modern fallback checks for browser and device support):
-    - **Page Swipe & Tab Navigation**: Light tap vibration (`15ms`).
-    - **Play / Resume Audio**: Reassuring single vibration (`30ms`).
-    - **Pause Audio**: Snappy halt vibration (`20ms`).
-    - **Track Skips (Previous/Next)**: Fluid double-vibration (`25ms`).
-    - **Scrubbing/Seeking Position**: Immediate click tick (`15ms`).
-    - **Playback Speed Change**: Micro feedback click (`15ms`).
-    - **Audio Article Summary Completion**: Triple-pulse heartbeat rhythm (`[40ms, 80ms, 40ms]`) announcing successful playback completion.
-- **System Documentation**:
-  - Created a detailed `/README.md` clarifying application features, custom voice guides, haptic behavior specs, full-stack dev setup, and custom environment variable declarations.
-- **Enhanced Fuzzy/Tokenized Search Engine (`src/utils/search.ts`)**:
-  - Decoupled search indexing and fuzzy matching out of the view component into a high-performance utility.
-  - Implemented tokenized, scored term matching (weighting titles, categories, tags, and authors higher than summaries) with exact-match multi-term bonuses to keep filtering fast and scale-resilient.
+- **AI narrator voices**: Five voice profiles in Profile/Settings: Calm Narrator (Zephyr), Energetic Host (Kore), Mellow Storyteller (Charon), Crisp Newsreader (Puck), and Bold Anchor (Fenrir), with live voice auditioning from the server-side TTS engine.
+- **Playback speed**: A slider from `0.5x` to `2.0x` in `0.05x` steps, quick presets (`0.5x`, `1.0x`, `1.25x`, `1.5x`, `1.75x`, `2.0x`), and a `.no-swipe` wrapper to isolate swipe gesture conflicts.
+- **Haptic feedback** via `navigator.vibrate` with support checks: tab navigation (`15ms`), play (`30ms`), pause (`20ms`), track skips (`25ms` double pulse), seeking (`15ms`), speed change (`15ms`), and playback completion (`[40ms, 80ms, 40ms]`).
+- **Search engine** (`src/utils/search.ts`): Tokenized, scored matching that weights titles, categories, tags, and authors above summaries, with bonuses for exact multi-term matches.
+- **Documentation**: A detailed `/README.md` covering features, voices, haptics, setup, and environment variables.
 
 ### Changed
 
-- **Robust Immutability Design**:
-  - Toughened `src/types.ts` data structures by replacing mutable properties with deep read-only identifiers (`readonly tags: readonly string[]`, `readonly articleIds: readonly string[]`, `readonly queue: readonly string[]`, etc.) to guarantee state purity and avoid unintended mutations.
-- **Decoupled API Transport & Client Domain Schemas**:
-  - Separated raw network payload interface shapes (`SummarizeResponse`, `TTSResponse`, `ApiErrorBody`) from persistent, reactive frontend business entities for smoother future-proof updates.
-- **Optimized Theme Styling & CSS Tokens**:
-  - Configured custom design tokens, Space Grotesk/Inter/JetBrains Mono typography pairings, deep high-contrast backdrop gradients, glassmorphism panel overlays, and thin, custom purple-accented scrollbars inside `src/index.css`.
-- **Context Value Memoization**:
-  - Wrapped the core state values in a optimized React `useMemo` dependency array inside `src/context/AppContext.tsx` to drastically reduce unnecessary deep re-renders across all consumer panels.
+- **Immutability**: `src/types.ts` uses deep read-only types (`readonly tags: readonly string[]`, `readonly articleIds: readonly string[]`, `readonly queue: readonly string[]`, and similar).
+- **API types**: Network payload shapes (`SummarizeResponse`, `TTSResponse`, `ApiErrorBody`) are separate from client domain entities.
+- **Styling**: Custom design tokens, Space Grotesk/Inter/JetBrains Mono typography, backdrop gradients, glassmorphism panels, and custom scrollbars in `src/index.css`.
+- **Performance**: Core state values in `src/context/AppContext.tsx` are memoized with `useMemo`.
 
 ### Fixed
 
-- **Hoisting & Temporal Dead Zone Errors**:
-  - Fixed a block-scoped variable reference error in `src/context/AppContext.tsx` by setting up a persistent functional ref for `playNextInQueue` to avoid closure errors within audio event listeners before the function is fully initialized.
-- **Centralized API Error & Transport Safety**:
-  - Standardized JSON checking and request parsing into secure helper functions (`readJson`, `readMaybeJson`, `readErrorMessage`, `requestJson`).
-  - Added network status validation using `isLikelyOnline` and verified content-type headers to prevent client-side parsing crashes on HTML-based fallback error pages.
-  - Isolated network-level failures from server-side HTTP validation failures.
-- **Stale React Closures & Ref-backed State Access**:
-  - Transitioned critical runtime values (e.g. articles list, playback state, connection status, user profile) to synchronized refs to shield callbacks from stale closure states.
-- **Thread-safe Synchronization Locking**:
-  - Implemented an asynchronous locking mechanism (`syncInFlightRef` and `pendingSyncRef`) inside `AppContext` to queue overlapping backup operations and prevent sync race conditions.
-  - Replaced interval-polling server backup attempts with a reactive, event-driven `scheduleSync` model.
-- **Memory & Resource Leak Cleanups**:
-  - Enforced rigorous cleanup on component unmount to cancel and clear all active intervals, timeouts, sleep timer instances, and paused audio elements.
+- **Temporal dead zone**: A block-scoped variable error in `AppContext.tsx`, fixed with a ref for `playNextInQueue`.
+- **API safety**: JSON checking and request parsing moved into helpers (`readJson`, `readMaybeJson`, `readErrorMessage`, `requestJson`), with online-status checks (`isLikelyOnline`) and content-type verification so HTML error pages cannot crash parsing. Network failures are separated from server HTTP validation failures.
+- **Stale closures**: Critical runtime values (articles, playback state, connection status, user profile) are held in synchronized refs.
+- **Sync races**: Queued overlapping backups using `syncInFlightRef` and `pendingSyncRef`, and replaced interval polling with an event-driven `scheduleSync`.
+- **Resource leaks**: Intervals, timeouts, sleep timers, and paused audio elements are cleared on unmount.
 
----
+## [1.0.0]
 
-## [1.0.0] - Initial Release
+<!-- TODO: add the release date in YYYY-MM-DD format. -->
 
 ### Added
 
-- Standard single-page application (SPA) architecture utilizing custom Express backend wrapper + Vite asset bundler on Port 3000.
-- Intelligent commute intake dashboard with custom curation criteria and playlists.
+- Single-page application architecture with a custom Express backend and Vite asset bundler on port 3000.
+- Commute intake dashboard with custom curation criteria and playlists.
 - Queue management and article visual summaries.
 
-[1.7.0]: https://github.com/aistudio-build/commutenews/compare/v1.6.0...v1.7.0
-[1.6.0]: https://github.com/aistudio-build/commutenews/compare/v1.5.0...v1.6.0
-[1.5.0]: https://github.com/aistudio-build/commutenews/compare/v1.4.0...v1.5.0
-[1.4.0]: https://github.com/aistudio-build/commutenews/compare/v1.3.0...v1.4.0
-[1.3.0]: https://github.com/aistudio-build/commutenews/compare/v1.2.0...v1.3.0
-[1.2.0]: https://github.com/aistudio-build/commutenews/compare/v1.1.0...v1.2.0
-[1.1.0]: https://github.com/aistudio-build/commutenews/compare/v1.0.0...v1.1.0
-[1.0.0]: https://github.com/aistudio-build/commutenews/releases/tag/v1.0.0
+[Unreleased]: https://github.com/darshil0/commute-news-audio-ai/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/darshil0/commute-news-audio-ai/compare/v1.9.4...v2.0.0
+[1.9.4]: https://github.com/darshil0/commute-news-audio-ai/compare/v1.9.3...v1.9.4
+[1.9.3]: https://github.com/darshil0/commute-news-audio-ai/compare/v1.9.2...v1.9.3
+[1.9.2]: https://github.com/darshil0/commute-news-audio-ai/compare/v1.9.1...v1.9.2
+[1.9.1]: https://github.com/darshil0/commute-news-audio-ai/compare/v1.9.0...v1.9.1
+[1.9.0]: https://github.com/darshil0/commute-news-audio-ai/compare/v1.8.0...v1.9.0
+[1.8.0]: https://github.com/darshil0/commute-news-audio-ai/compare/v1.7.0...v1.8.0
+[1.7.0]: https://github.com/darshil0/commute-news-audio-ai/compare/v1.6.0...v1.7.0
+[1.6.0]: https://github.com/darshil0/commute-news-audio-ai/compare/v1.5.0...v1.6.0
+[1.5.0]: https://github.com/darshil0/commute-news-audio-ai/compare/v1.4.0...v1.5.0
+[1.4.0]: https://github.com/darshil0/commute-news-audio-ai/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/darshil0/commute-news-audio-ai/compare/v1.2.0...v1.3.0
+[1.2.0]: https://github.com/darshil0/commute-news-audio-ai/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/darshil0/commute-news-audio-ai/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/darshil0/commute-news-audio-ai/releases/tag/v1.0.0
