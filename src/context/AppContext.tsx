@@ -19,6 +19,7 @@ import {
   UserPreferences,
   PlaybackState,
   UserProfile,
+  TombstoneRecord,
 } from "../types";
 import { localDB } from "../lib/db";
 import { ApiService, buildAudioDataUrl } from "../lib/api";
@@ -88,7 +89,7 @@ interface AppContextProps {
   clearPlaybackError: () => void;
 
   setPreferences: (prefs: Partial<UserPreferences>) => void;
-  syncWithServer: () => Promise<void>;
+  syncWithServer: () => Promise<boolean>;
   analyticsEvent: (category: string, action: string, label?: string) => void;
   triggerHaptic: (pattern: number | number[]) => void;
 }
@@ -96,6 +97,32 @@ interface AppContextProps {
 const AppContext = createContext<AppContextProps | undefined>(undefined);
 
 const audioElementsCache: Record<string, HTMLAudioElement> = {};
+
+function clearAllCachedAudioElements(): void {
+  for (const id of Object.keys(audioElementsCache)) {
+    audioElementsCache[id].pause();
+    audioElementsCache[id].src = "";
+    delete audioElementsCache[id];
+  }
+}
+
+function pruneTombstones(
+  map: Map<string, string>,
+): TombstoneRecord[] {
+  const cutoffMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const entries = Array.from(map.entries())
+    .filter(([, deletedAt]) => {
+      const ts = new Date(deletedAt).getTime();
+      return Number.isFinite(ts) && ts >= cutoffMs;
+    })
+    .sort((a, b) => new Date(b[1]).getTime() - new Date(a[1]).getTime())
+    .slice(0, 500);
+  map.clear();
+  for (const [id, deletedAt] of entries) {
+    map.set(id, deletedAt);
+  }
+  return entries.map(([id, deletedAt]) => ({ id, deletedAt }));
+}
 
 const DEFAULT_PREFERENCES: UserPreferences = {
   summaryLength: "medium",
@@ -136,6 +163,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const currentSpeechUtteranceRef = useRef<SpeechSynthesisUtterance | null>(
     null,
   );
+  const activeSpeechArticleRef = useRef<Article | null>(null);
+  const speechDurationRef = useRef(120);
   const speechElapsedRef = useRef(0);
   const playArticleRef = useRef<(id: string) => Promise<void>>(async () => {});
   const playNextInQueueRef = useRef<() => void>(() => {});
@@ -154,8 +183,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const isOnlineRef = useRef(isOnline);
   const syncInFlightRef = useRef(false);
   const pendingSyncRef = useRef(false);
-  const deletedArticleIdsRef = useRef<Set<string>>(new Set());
-  const deletedPlaylistIdsRef = useRef<Set<string>>(new Set());
+  const deletedArticlesRef = useRef<Map<string, string>>(new Map());
+  const deletedPlaylistsRef = useRef<Map<string, string>>(new Map());
   const localPrefsDirtyRef = useRef(false);
   const isInitialMount = useRef(true);
   const completedTriggeredRef = useRef<Record<string, boolean>>({});
@@ -226,32 +255,106 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     }, 6000);
   }, []);
 
-  const syncWithServer = useCallback(async () => {
+  const persistTombstones = useCallback(async () => {
+    const deletedArticles = pruneTombstones(deletedArticlesRef.current);
+    const deletedPlaylists = pruneTombstones(deletedPlaylistsRef.current);
+    await localDB.saveTombstones({ deletedArticles, deletedPlaylists });
+    return { deletedArticles, deletedPlaylists };
+  }, []);
+
+  const syncWithServer = useCallback(async (): Promise<boolean> => {
     const profile = userProfileRef.current;
-    if (!profile || !isOnlineRef.current) return;
+    if (!profile || !isOnlineRef.current) return false;
 
     if (syncInFlightRef.current) {
       pendingSyncRef.current = true;
-      return;
+      return true;
     }
 
     syncInFlightRef.current = true;
+    let synced = false;
     try {
-      const mergedArticles = [...articlesRef.current];
-      const mergedPlaylists = [...playlistsRef.current];
-      const mergedProgress = [...progressRef.current];
+      const getTimestamp = (item: {
+        updatedAt?: string;
+        createdAt: string;
+      }) => new Date(item.updatedAt || item.createdAt).getTime() || 0;
+
+      let mergedArticles = [...articlesRef.current];
+      let mergedPlaylists = [...playlistsRef.current];
+      let mergedProgress = [...progressRef.current];
       let mergedPreferences = { ...preferencesRef.current };
 
       const remoteData = await ApiService.getBackupData(profile.token);
 
       if (remoteData) {
-        const getTimestamp = (item: {
-          updatedAt?: string;
-          createdAt: string;
-        }) => new Date(item.updatedAt || item.createdAt).getTime() || 0;
+        if (Array.isArray(remoteData.deletedArticles)) {
+          for (const tomb of remoteData.deletedArticles) {
+            const existingDel = deletedArticlesRef.current.get(tomb.id);
+            if (
+              !existingDel ||
+              new Date(tomb.deletedAt).getTime() >
+                new Date(existingDel).getTime()
+            ) {
+              deletedArticlesRef.current.set(tomb.id, tomb.deletedAt);
+            }
+          }
+        }
+        if (Array.isArray(remoteData.deletedPlaylists)) {
+          for (const tomb of remoteData.deletedPlaylists) {
+            const existingDel = deletedPlaylistsRef.current.get(tomb.id);
+            if (
+              !existingDel ||
+              new Date(tomb.deletedAt).getTime() >
+                new Date(existingDel).getTime()
+            ) {
+              deletedPlaylistsRef.current.set(tomb.id, tomb.deletedAt);
+            }
+          }
+        }
+
+        const isDeletedAfter = (
+          id: string,
+          itemTs: number,
+          tombMap: Map<string, string>,
+        ) => {
+          const delIso = tombMap.get(id);
+          if (!delIso) return false;
+          const delTs = new Date(delIso).getTime() || 0;
+          return delTs >= itemTs;
+        };
+
+        // Remove any local articles invalidated by newer remote tombstones
+        const survivingLocalArticles: Article[] = [];
+        for (const localArt of mergedArticles) {
+          if (
+            isDeletedAfter(
+              localArt.id,
+              getTimestamp(localArt),
+              deletedArticlesRef.current,
+            )
+          ) {
+            await localDB.deleteArticle(localArt.id);
+            await localDB.deleteProgress(localArt.id);
+            if (audioElementsCache[localArt.id]) {
+              audioElementsCache[localArt.id].pause();
+              delete audioElementsCache[localArt.id];
+            }
+          } else {
+            survivingLocalArticles.push(localArt);
+          }
+        }
+        mergedArticles = survivingLocalArticles;
 
         for (const remoteArt of remoteData.articles) {
-          if (deletedArticleIdsRef.current.has(remoteArt.id)) continue;
+          if (
+            isDeletedAfter(
+              remoteArt.id,
+              getTimestamp(remoteArt),
+              deletedArticlesRef.current,
+            )
+          ) {
+            continue;
+          }
           const index = mergedArticles.findIndex((a) => a.id === remoteArt.id);
           if (index === -1) {
             const hasLocalAudio = Boolean(await localDB.getAudio(remoteArt.id));
@@ -272,23 +375,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           }
         }
 
-        for (const remotePl of remoteData.playlists) {
-          if (deletedPlaylistIdsRef.current.has(remotePl.id)) continue;
-          const index = mergedPlaylists.findIndex((p) => p.id === remotePl.id);
-          if (index === -1) {
-            mergedPlaylists.push(remotePl);
-            await localDB.savePlaylist(remotePl);
-          } else if (
-            getTimestamp(remotePl) > getTimestamp(mergedPlaylists[index])
+        const survivingLocalPlaylists: Playlist[] = [];
+        for (const localPl of mergedPlaylists) {
+          if (
+            isDeletedAfter(
+              localPl.id,
+              getTimestamp(localPl),
+              deletedPlaylistsRef.current,
+            )
           ) {
-            mergedPlaylists[index] = remotePl;
-            await localDB.savePlaylist(remotePl);
+            await localDB.deletePlaylist(localPl.id);
+          } else {
+            survivingLocalPlaylists.push({
+              ...localPl,
+              articleIds: localPl.articleIds.filter(
+                (aid) => !deletedArticlesRef.current.has(aid),
+              ),
+            });
+          }
+        }
+        mergedPlaylists = survivingLocalPlaylists;
+
+        for (const remotePl of remoteData.playlists) {
+          if (
+            isDeletedAfter(
+              remotePl.id,
+              getTimestamp(remotePl),
+              deletedPlaylistsRef.current,
+            )
+          ) {
+            continue;
+          }
+          const cleanPl: Playlist = {
+            ...remotePl,
+            articleIds: remotePl.articleIds.filter(
+              (aid) => !deletedArticlesRef.current.has(aid),
+            ),
+          };
+          const index = mergedPlaylists.findIndex((p) => p.id === cleanPl.id);
+          if (index === -1) {
+            mergedPlaylists.push(cleanPl);
+            await localDB.savePlaylist(cleanPl);
+          } else if (
+            getTimestamp(cleanPl) > getTimestamp(mergedPlaylists[index])
+          ) {
+            mergedPlaylists[index] = cleanPl;
+            await localDB.savePlaylist(cleanPl);
           }
         }
 
+        mergedProgress = mergedProgress.filter(
+          (p) => !deletedArticlesRef.current.has(p.articleId),
+        );
         if (Array.isArray(remoteData.progress)) {
           for (const remoteProg of remoteData.progress) {
-            if (deletedArticleIdsRef.current.has(remoteProg.articleId)) continue;
+            if (deletedArticlesRef.current.has(remoteProg.articleId)) continue;
             const index = mergedProgress.findIndex(
               (p) => p.articleId === remoteProg.articleId,
             );
@@ -323,19 +464,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         setProgress(mergedProgress);
       }
 
+      const { deletedArticles, deletedPlaylists } = await persistTombstones();
       await ApiService.backupData(profile.token, {
         articles: mergedArticles,
         playlists: mergedPlaylists,
         progress: mergedProgress,
         preferences: mergedPreferences,
-        queue: playbackStateRef.current.queue,
+        queue: playbackStateRef.current.queue.filter(
+          (id) => !deletedArticlesRef.current.has(id),
+        ),
+        deletedArticles,
+        deletedPlaylists,
       });
 
-      deletedArticleIdsRef.current.clear();
-      deletedPlaylistIdsRef.current.clear();
       localPrefsDirtyRef.current = false;
+      synced = true;
     } catch (err) {
       console.warn("Sync failed:", err);
+      synced = false;
     } finally {
       syncInFlightRef.current = false;
       if (pendingSyncRef.current) {
@@ -343,7 +489,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         void syncWithServer();
       }
     }
-  }, []);
+    return synced;
+  }, [persistTombstones]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -383,13 +530,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           }));
         }
 
-        const [dbArticles, dbPlaylists, dbProgress, dbQueue] =
-          await Promise.all([
-            localDB.getArticles(),
-            localDB.getPlaylists(),
-            localDB.getProgress(),
-            localDB.getQueue(),
-          ]);
+        const [
+          dbArticles,
+          dbPlaylists,
+          dbProgress,
+          dbQueue,
+          dbTombstones,
+        ] = await Promise.all([
+          localDB.getArticles(),
+          localDB.getPlaylists(),
+          localDB.getProgress(),
+          localDB.getQueue(),
+          localDB.getTombstones(),
+        ]);
+
+        deletedArticlesRef.current = new Map(
+          dbTombstones.deletedArticles.map((t) => [t.id, t.deletedAt]),
+        );
+        deletedPlaylistsRef.current = new Map(
+          dbTombstones.deletedPlaylists.map((t) => [t.id, t.deletedAt]),
+        );
 
         if (dbArticles.length === 0) {
           const seedArticles: Article[] = [
@@ -488,6 +648,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         clearInterval(audioProgressIntervalRef.current);
       if (errorTimeoutRef.current) clearTimeout(errorTimeoutRef.current);
       currentAudioRef.current?.pause();
+      if (currentSpeechUtteranceRef.current) {
+        currentSpeechUtteranceRef.current.onend = null;
+        currentSpeechUtteranceRef.current.onerror = null;
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      clearAllCachedAudioElements();
     };
   }, []);
 
@@ -495,31 +663,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     if (isOnlineRef.current) void syncWithServer();
   }, [syncWithServer]);
 
+  const prepareAccountStore = useCallback(async (username: string) => {
+    const previousOwner = await localDB.getAccountOwner();
+    if (previousOwner && previousOwner !== username) {
+      clearAllCachedAudioElements();
+      deletedArticlesRef.current.clear();
+      deletedPlaylistsRef.current.clear();
+      localPrefsDirtyRef.current = false;
+      articlesRef.current = [];
+      playlistsRef.current = [];
+      progressRef.current = [];
+      setArticles([]);
+      setPlaylists([]);
+      setProgress([]);
+      setPlaybackState((prev) => ({
+        ...prev,
+        queue: [],
+        currentArticleId: null,
+        isPlaying: false,
+      }));
+      await localDB.clearLibraryData();
+    }
+    await localDB.setAccountOwner(username);
+  }, []);
+
   const registerUser = useCallback(
     async (u: string, p: string) => {
       const profile = await ApiService.register(u, p);
+      await prepareAccountStore(profile.username);
       userProfileRef.current = profile;
       setUserProfile(profile);
       analyticsEvent("Auth", "Register", u);
       scheduleSync();
     },
-    [analyticsEvent, scheduleSync],
+    [analyticsEvent, prepareAccountStore, scheduleSync],
   );
 
   const loginUser = useCallback(
     async (u: string, p: string) => {
       const profile = await ApiService.login(u, p);
+      await prepareAccountStore(profile.username);
       userProfileRef.current = profile;
       setUserProfile(profile);
       analyticsEvent("Auth", "Login", u);
       scheduleSync();
     },
-    [analyticsEvent, scheduleSync],
+    [analyticsEvent, prepareAccountStore, scheduleSync],
   );
 
   const logoutUser = useCallback(async () => {
     currentAudioRef.current?.pause();
     currentAudioRef.current = null;
+    if (currentSpeechUtteranceRef.current) {
+      currentSpeechUtteranceRef.current.onend = null;
+      currentSpeechUtteranceRef.current.onerror = null;
+      currentSpeechUtteranceRef.current = null;
+    }
+    activeSpeechArticleRef.current = null;
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
@@ -532,8 +732,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       clearInterval(sleepTimerIdRef.current);
       sleepTimerIdRef.current = null;
     }
-    deletedArticleIdsRef.current.clear();
-    deletedPlaylistIdsRef.current.clear();
+    clearAllCachedAudioElements();
     localPrefsDirtyRef.current = false;
     userProfileRef.current = null;
     setPlaybackState((prev) => ({
@@ -663,6 +862,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     async (id: string) => {
       if (audioElementsCache[id]) {
         audioElementsCache[id].pause();
+        audioElementsCache[id].src = "";
         delete audioElementsCache[id];
       }
       if (playbackStateRef.current.currentArticleId === id) {
@@ -670,6 +870,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           currentAudioRef.current.pause();
           currentAudioRef.current = null;
         }
+        if (currentSpeechUtteranceRef.current) {
+          currentSpeechUtteranceRef.current.onend = null;
+          currentSpeechUtteranceRef.current.onerror = null;
+          currentSpeechUtteranceRef.current = null;
+        }
+        activeSpeechArticleRef.current = null;
         if (typeof window !== "undefined" && "speechSynthesis" in window) {
           window.speechSynthesis.cancel();
         }
@@ -679,7 +885,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           audioProgressIntervalRef.current = null;
         }
       }
-      deletedArticleIdsRef.current.add(id);
+      deletedArticlesRef.current.set(id, new Date().toISOString());
+      await persistTombstones();
       await localDB.deleteArticle(id);
       await localDB.deleteProgress(id);
 
@@ -718,7 +925,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       analyticsEvent("Article", "Delete", id);
       scheduleSync();
     },
-    [analyticsEvent, scheduleSync],
+    [analyticsEvent, persistTombstones, scheduleSync],
   );
 
   const toggleSaveArticle = useCallback(
@@ -749,11 +956,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
       const cached = await localDB.getAudio(id);
       if (cached) {
-        const nextArticles = articlesRef.current.map((art) =>
-          art.id === id ? { ...art, isDownloaded: true } : art,
-        );
-        articlesRef.current = nextArticles;
-        setArticles(nextArticles);
+        if (!article.isDownloaded) {
+          const updated: Article = {
+            ...article,
+            isDownloaded: true,
+            updatedAt: new Date().toISOString(),
+          };
+          await localDB.saveArticle(updated);
+          const nextArticles = articlesRef.current.map((art) =>
+            art.id === id ? updated : art,
+          );
+          articlesRef.current = nextArticles;
+          setArticles(nextArticles);
+          scheduleSync();
+        }
         return;
       }
 
@@ -765,6 +981,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           1.0,
         );
         await localDB.saveAudio(id, audioBase64);
+        if (audioElementsCache[id]) {
+          audioElementsCache[id].pause();
+          audioElementsCache[id].src = "";
+          delete audioElementsCache[id];
+        }
 
         const updated: Article = {
           ...article,
@@ -814,7 +1035,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const deletePlaylist = useCallback(
     async (id: string) => {
-      deletedPlaylistIdsRef.current.add(id);
+      deletedPlaylistsRef.current.set(id, new Date().toISOString());
+      await persistTombstones();
       await localDB.deletePlaylist(id);
       const nextPlaylists = playlistsRef.current.filter((p) => p.id !== id);
       playlistsRef.current = nextPlaylists;
@@ -822,7 +1044,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       analyticsEvent("Playlist", "Delete", id);
       scheduleSync();
     },
-    [analyticsEvent, scheduleSync],
+    [analyticsEvent, persistTombstones, scheduleSync],
   );
 
   const updatePlaylistDetails = useCallback(
@@ -954,6 +1176,112 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     [triggerHaptic],
   );
 
+  const startSpeechUtterance = useCallback(
+    (article: Article, startSeconds: number, rate: number) => {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        return false;
+      }
+
+      if (currentSpeechUtteranceRef.current) {
+        currentSpeechUtteranceRef.current.onend = null;
+        currentSpeechUtteranceRef.current.onerror = null;
+      }
+      window.speechSynthesis.cancel();
+
+      const words = article.summary.trim().split(/\s+/).filter(Boolean);
+      const estimatedDuration = Math.max(
+        15,
+        Math.round((Math.max(1, words.length) / 150) * 60),
+      );
+      const clampedStart = Math.max(
+        0,
+        Math.min(startSeconds, estimatedDuration - 1),
+      );
+      const startWordIndex = Math.min(
+        Math.max(0, words.length - 1),
+        Math.floor((clampedStart / estimatedDuration) * words.length),
+      );
+      const spokenText =
+        words.slice(startWordIndex).join(" ") || article.summary;
+
+      const utterance = new SpeechSynthesisUtterance(spokenText);
+      utterance.rate = rate || 1.0;
+      utterance.volume = playbackStateRef.current.volume;
+
+      activeSpeechArticleRef.current = article;
+      speechDurationRef.current = estimatedDuration;
+      speechElapsedRef.current = clampedStart;
+
+      if (audioProgressIntervalRef.current) {
+        clearInterval(audioProgressIntervalRef.current);
+      }
+
+      audioProgressIntervalRef.current = setInterval(() => {
+        if (
+          window.speechSynthesis.speaking &&
+          !window.speechSynthesis.paused
+        ) {
+          speechElapsedRef.current = Math.min(
+            estimatedDuration,
+            speechElapsedRef.current + 1,
+          );
+          const pos = speechElapsedRef.current;
+          const dur = estimatedDuration;
+          const completed = pos >= dur - 2;
+
+          if (completed && !completedTriggeredRef.current[article.id]) {
+            completedTriggeredRef.current[article.id] = true;
+            triggerHaptic([40, 80, 40]);
+          }
+
+          const newProg: PlaybackProgress = {
+            articleId: article.id,
+            position: pos,
+            duration: dur,
+            completed,
+            lastPlayed: new Date().toISOString(),
+          };
+
+          setProgress((prev) => {
+            const filtered = prev.filter((p) => p.articleId !== article.id);
+            const nextProgress = [...filtered, newProg];
+            progressRef.current = nextProgress;
+            return nextProgress;
+          });
+          void localDB.saveProgress(newProg);
+        }
+      }, 1000);
+
+      utterance.onend = () => {
+        if (audioProgressIntervalRef.current) {
+          clearInterval(audioProgressIntervalRef.current);
+          audioProgressIntervalRef.current = null;
+        }
+        isSpeechSynthesisActiveRef.current = false;
+        activeSpeechArticleRef.current = null;
+        currentSpeechUtteranceRef.current = null;
+        playNextInQueueRef.current();
+      };
+
+      utterance.onerror = () => {
+        if (audioProgressIntervalRef.current) {
+          clearInterval(audioProgressIntervalRef.current);
+          audioProgressIntervalRef.current = null;
+        }
+        isSpeechSynthesisActiveRef.current = false;
+        activeSpeechArticleRef.current = null;
+        currentSpeechUtteranceRef.current = null;
+        setPlaybackState((prev) => ({ ...prev, isPlaying: false }));
+      };
+
+      isSpeechSynthesisActiveRef.current = true;
+      currentSpeechUtteranceRef.current = utterance;
+      window.speechSynthesis.speak(utterance);
+      return true;
+    },
+    [triggerHaptic],
+  );
+
   const playWithSpeechSynthesis = useCallback(
     (article: Article) => {
       if (typeof window === "undefined" || !("speechSynthesis" in window)) {
@@ -967,75 +1295,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       try {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(article.summary);
-        utterance.rate = playbackStateRef.current.speed || 1.0;
-        utterance.volume = playbackStateRef.current.volume;
-
-        const words = article.summary.split(/\s+/).length;
-        const estimatedDuration = Math.max(15, Math.round((words / 150) * 60));
+        const words = article.summary.trim().split(/\s+/).filter(Boolean);
+        const estimatedDuration = Math.max(
+          15,
+          Math.round((Math.max(1, words.length) / 150) * 60),
+        );
         const existingProg = progressRef.current.find(
           (p) => p.articleId === article.id,
         );
-        speechElapsedRef.current =
+        const startPos =
           existingProg && !existingProg.completed && existingProg.position > 0
             ? Math.min(existingProg.position, estimatedDuration - 1)
             : 0;
 
-        if (audioProgressIntervalRef.current)
-          clearInterval(audioProgressIntervalRef.current);
-
-        audioProgressIntervalRef.current = setInterval(() => {
-          if (
-            window.speechSynthesis.speaking &&
-            !window.speechSynthesis.paused
-          ) {
-            speechElapsedRef.current = Math.min(
-              estimatedDuration,
-              speechElapsedRef.current + 1,
-            );
-            const pos = speechElapsedRef.current;
-            const dur = estimatedDuration;
-            const completed = pos >= dur - 2;
-
-            if (completed && !completedTriggeredRef.current[article.id]) {
-              completedTriggeredRef.current[article.id] = true;
-              triggerHaptic([40, 80, 40]);
-            }
-
-            const newProg: PlaybackProgress = {
-              articleId: article.id,
-              position: pos,
-              duration: dur,
-              completed,
-              lastPlayed: new Date().toISOString(),
-            };
-
-            setProgress((prev) => {
-              const filtered = prev.filter((p) => p.articleId !== article.id);
-              return [...filtered, newProg];
-            });
-            void localDB.saveProgress(newProg);
-          }
-        }, 1000);
-
-        utterance.onend = () => {
-          if (audioProgressIntervalRef.current)
-            clearInterval(audioProgressIntervalRef.current);
-          isSpeechSynthesisActiveRef.current = false;
-          playNextInQueueRef.current();
-        };
-
-        utterance.onerror = () => {
-          if (audioProgressIntervalRef.current)
-            clearInterval(audioProgressIntervalRef.current);
-          isSpeechSynthesisActiveRef.current = false;
-          setPlaybackState((prev) => ({ ...prev, isPlaying: false }));
-        };
-
-        isSpeechSynthesisActiveRef.current = true;
-        currentSpeechUtteranceRef.current = utterance;
-        window.speechSynthesis.speak(utterance);
+        startSpeechUtterance(
+          article,
+          startPos,
+          playbackStateRef.current.speed || 1.0,
+        );
 
         setPlaybackState((prev) => ({
           ...prev,
@@ -1053,7 +1330,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         clearPlaybackErrorLater("Audio speech synthesis failed.");
       }
     },
-    [clearPlaybackErrorLater, triggerHaptic],
+    [clearPlaybackErrorLater, startSpeechUtterance, triggerHaptic],
   );
 
   const togglePlayPause = useCallback(() => {
@@ -1135,11 +1412,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
 
+      if (audioProgressIntervalRef.current) {
+        clearInterval(audioProgressIntervalRef.current);
+        audioProgressIntervalRef.current = null;
+      }
+
       if (currentAudioRef.current) {
         currentAudioRef.current.pause();
         currentAudioRef.current = null;
       }
 
+      if (currentSpeechUtteranceRef.current) {
+        currentSpeechUtteranceRef.current.onend = null;
+        currentSpeechUtteranceRef.current.onerror = null;
+        currentSpeechUtteranceRef.current = null;
+      }
+      activeSpeechArticleRef.current = null;
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
@@ -1186,6 +1474,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         }
 
         audioObj.onended = () => playNextInQueueRef.current();
+        audioObj.onerror = () => {
+          delete audioElementsCache[id];
+        };
         currentAudioRef.current = audioObj;
         audioObj.playbackRate = playbackStateRef.current.speed;
         audioObj.volume = playbackStateRef.current.volume;
@@ -1213,6 +1504,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
         startTrackingProgress(id);
       } catch {
+        delete audioElementsCache[id];
         playWithSpeechSynthesis(article);
       }
     },
@@ -1319,10 +1611,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         void localDB.savePreferences(updated);
         return updated;
       });
-      if (currentAudioRef.current) currentAudioRef.current.playbackRate = speed;
+      if (currentAudioRef.current) {
+        currentAudioRef.current.playbackRate = speed;
+      } else if (
+        isSpeechSynthesisActiveRef.current &&
+        playbackStateRef.current.isPlaying &&
+        activeSpeechArticleRef.current
+      ) {
+        startSpeechUtterance(
+          activeSpeechArticleRef.current,
+          speechElapsedRef.current,
+          speed,
+        );
+      }
       analyticsEvent("Player", "SetSpeed", `${speed}x`);
     },
-    [analyticsEvent, triggerHaptic],
+    [analyticsEvent, startSpeechUtterance, triggerHaptic],
   );
 
   const setVolume = useCallback(
@@ -1409,6 +1713,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         triggerHaptic(15);
       } else if (isSpeechSynthesisActiveRef.current) {
         speechElapsedRef.current = seconds;
+        if (
+          playbackStateRef.current.isPlaying &&
+          activeSpeechArticleRef.current
+        ) {
+          startSpeechUtterance(
+            activeSpeechArticleRef.current,
+            seconds,
+            playbackStateRef.current.speed || 1.0,
+          );
+        }
         triggerHaptic(15);
       }
 
@@ -1419,7 +1733,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         const newProg: PlaybackProgress = {
           articleId: currentId,
           position: seconds,
-          duration: existing?.duration || 60,
+          duration: existing?.duration || speechDurationRef.current || 60,
           completed: existing ? seconds >= existing.duration - 2 : false,
           lastPlayed: new Date().toISOString(),
         };
@@ -1430,7 +1744,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         return nextProgress;
       });
     },
-    [triggerHaptic],
+    [startSpeechUtterance, triggerHaptic],
   );
 
   const addToQueue = useCallback(
@@ -1453,10 +1767,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         const isCurrentActive = prev.currentArticleId === id;
         if (isCurrentActive) {
           currentAudioRef.current?.pause();
+          currentAudioRef.current = null;
+          if (currentSpeechUtteranceRef.current) {
+            currentSpeechUtteranceRef.current.onend = null;
+            currentSpeechUtteranceRef.current.onerror = null;
+            currentSpeechUtteranceRef.current = null;
+          }
+          activeSpeechArticleRef.current = null;
           if (typeof window !== "undefined" && "speechSynthesis" in window) {
             window.speechSynthesis.cancel();
           }
           isSpeechSynthesisActiveRef.current = false;
+          if (audioProgressIntervalRef.current) {
+            clearInterval(audioProgressIntervalRef.current);
+            audioProgressIntervalRef.current = null;
+          }
         }
         void localDB.saveQueue(queue);
         return {
@@ -1473,10 +1798,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const clearQueue = useCallback(() => {
     currentAudioRef.current?.pause();
+    currentAudioRef.current = null;
+    if (currentSpeechUtteranceRef.current) {
+      currentSpeechUtteranceRef.current.onend = null;
+      currentSpeechUtteranceRef.current.onerror = null;
+      currentSpeechUtteranceRef.current = null;
+    }
+    activeSpeechArticleRef.current = null;
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
     isSpeechSynthesisActiveRef.current = false;
+    if (audioProgressIntervalRef.current) {
+      clearInterval(audioProgressIntervalRef.current);
+      audioProgressIntervalRef.current = null;
+    }
     setPlaybackState((prev) => ({
       ...prev,
       queue: [],

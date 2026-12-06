@@ -3,7 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Article, Playlist, PlaybackProgress, UserPreferences } from "../types";
+import {
+  Article,
+  Playlist,
+  PlaybackProgress,
+  UserPreferences,
+  TombstoneRecord,
+} from "../types";
+
+export interface StoredTombstones {
+  deletedArticles: TombstoneRecord[];
+  deletedPlaylists: TombstoneRecord[];
+}
 
 const DB_NAME = "CommuteNewsDB";
 const DB_VERSION = 1;
@@ -217,6 +228,78 @@ class LocalDatabase {
     await this.withStore("audioStore", "readwrite", (store) =>
       store.delete(articleId),
     );
+  }
+
+  async getTombstones(): Promise<StoredTombstones> {
+    try {
+      const data = await this.withStore<StoredTombstones | undefined>(
+        "settings",
+        "readonly",
+        (store) => store.get("tombstones"),
+      );
+      return {
+        deletedArticles: Array.isArray(data?.deletedArticles)
+          ? data.deletedArticles
+          : [],
+        deletedPlaylists: Array.isArray(data?.deletedPlaylists)
+          ? data.deletedPlaylists
+          : [],
+      };
+    } catch (err) {
+      console.error("getTombstones failed", err);
+      return { deletedArticles: [], deletedPlaylists: [] };
+    }
+  }
+
+  async saveTombstones(tombstones: StoredTombstones): Promise<void> {
+    await this.withStore("settings", "readwrite", (store) =>
+      store.put(tombstones, "tombstones"),
+    );
+  }
+
+  async getAccountOwner(): Promise<string | null> {
+    try {
+      const owner = await this.withStore<string | undefined>(
+        "settings",
+        "readonly",
+        (store) => store.get("accountOwner"),
+      );
+      return typeof owner === "string" && owner ? owner : null;
+    } catch (err) {
+      console.error("getAccountOwner failed", err);
+      return null;
+    }
+  }
+
+  async setAccountOwner(owner: string | null): Promise<void> {
+    await this.withStore("settings", "readwrite", (store) =>
+      owner ? store.put(owner, "accountOwner") : store.delete("accountOwner"),
+    );
+  }
+
+  async clearLibraryData(): Promise<void> {
+    const db = await this.initDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(
+        ["articles", "playlists", "progress", "settings", "audioStore"],
+        "readwrite",
+      );
+      tx.objectStore("articles").clear();
+      tx.objectStore("playlists").clear();
+      tx.objectStore("progress").clear();
+      tx.objectStore("audioStore").clear();
+      const settingsStore = tx.objectStore("settings");
+      settingsStore.put([], "queue");
+      settingsStore.put(
+        { deletedArticles: [], deletedPlaylists: [] },
+        "tombstones",
+      );
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error ?? new Error("Failed to clear library data"));
+      tx.onabort = () =>
+        reject(tx.error ?? new Error("Clear library transaction aborted"));
+    });
   }
 
   async clearAll(): Promise<void> {

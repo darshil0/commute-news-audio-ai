@@ -69,10 +69,17 @@ export interface UserProfile {
   readonly token: string;
 }
 
+export interface TombstoneRecord {
+  readonly id: string;
+  readonly deletedAt: string;
+}
+
 export interface SyncData {
   readonly articles: readonly Article[];
   readonly playlists: readonly Playlist[];
   readonly progress: readonly PlaybackProgress[];
   readonly preferences: UserPreferences;
   readonly queue: readonly string[];
+  readonly deletedArticles?: readonly TombstoneRecord[];
+  readonly deletedPlaylists?: readonly TombstoneRecord[];
 }

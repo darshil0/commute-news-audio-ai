@@ -277,6 +277,10 @@ The search engine features a high-performance tokenized fuzzy search implementat
 - **Non-Blocking Confirmation Modals & Zero-Alert Compliance (DEF-32)**: Replaced browser `window.confirm` and `window.alert` dialogs in `HomeDashboard.tsx`, `PlaylistPanel.tsx`, and `ProfilePanel.tsx` with accessible in-app dialogs (`role="dialog"`) and dismissible inline error banners.
 - **Full Theme Parity & Emerald Palette Standardization (DEF-33)**: Refactored `ProfilePanel.tsx` and remaining CSS variables in `src/index.css` from hardcoded dark/indigo classes to light/dark theme-aware Tailwind utilities centered on `emerald`.
 - **UI Accessibility, Gesture Isolation & Timer Cleanups (DEF-34)**: Fixed mobile mini-player overlap (`bottom-[59px]`), fixed `<textarea rows={3}>`, resolved `QueuePanel.tsx` Framer Motion vs HTML5 drag conflicts and unstable keys, added slider `aria-label`s and menu outside-click/Escape dismissal, cleaned up unmount timeouts, and sanitized external citation URLs (`isSafeHttpUrl`).
+- **Search Punctuation Tokenization & Test Runner Alignment (DEF-35)**: Stripped punctuation (`!?;:"'()[]{}`) cleanly in `tokenize()` (`src/utils/search.ts`) per Section 3.4 and wired `src/utils/search.test.ts` into `npm test`.
+- **Playlist Order Preservation & Accessibility Controls (DEF-36)**: Preserved custom `articleIds` order in `PlaylistPanel.tsx` when no search query is active, converted playlist cards to semantic `<button>` elements, refined `PodcastPlayer` mini-bar semantics and overlay state cleanup, and fixed `QueuePanel` drag-state lockouts.
+- **DNS-Pinned SSRF Defense, Sync Validation & Per-User Lock (DEF-37)**: Closed DNS lookup error fallback and DNS rebinding window in `/api/articles/extract` with verified pinned-IP requests and strict 400 error rejection; added per-user sync write locks, stricter server/client sync schema validation, and audio MIME allowlist checks.
+- **Persistent Tombstones, Account Isolation & Playback Engine Fixes (DEF-38)**: Persisted deletion tombstones across sessions in IndexedDB + sync payloads, isolated local storage cleanly across user account switches, cleared active progress intervals/audio cache entries reliably, and added offset-aware `SpeechSynthesis` seeking and live speed restarts.
 
 ---
 
@@ -284,5 +288,5 @@ The search engine features a high-performance tokenized fuzzy search implementat
 
 1. **Type Safety**: Run `npm run lint` (`tsc --noEmit`) to confirm zero compilation or type errors.
 2. **Production Bundle**: Run `npm run build` to verify Vite and esbuild server bundler success.
-3. **Unit & Server SIT Suite**: Run `npm test` (`NODE_ENV=test tsx scripts/sit_verify.ts`) to verify search logic, MIME sniffing, auth/path traversal bounds, sync round-trips, SSRF protections, and AI input limits.
+3. **Unit & Server SIT Suite**: Run `npm test` (`NODE_ENV=test tsx --test src/utils/search.test.ts && NODE_ENV=test tsx scripts/sit_verify.ts`) to verify search logic, MIME sniffing, keyboard shortcuts, auth/path traversal bounds, sync round-trips, SSRF protections, and AI input limits.
 4. **Runtime Verification**: Verify that port `3000` serves the SPA and Express backend proxy cleanly.

@@ -14,7 +14,7 @@
  * - One-tap playback start for any queued brief.
  */
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useApp } from "../context/AppContext";
 import { Trash, X, Music, GripVertical, PlayCircle } from "lucide-react";
 import { motion, AnimatePresence, PanInfo } from "motion/react";
@@ -37,6 +37,19 @@ export const QueuePanel: React.FC = () => {
   const queueArticles = queue
     .map((id) => articles.find((a) => a.id === id))
     .filter(Boolean) as Article[];
+
+  useEffect(() => {
+    if (!isReordering) return;
+    const resetReordering = () => setIsReordering(false);
+    window.addEventListener("pointerup", resetReordering);
+    window.addEventListener("pointercancel", resetReordering);
+    window.addEventListener("dragend", resetReordering);
+    return () => {
+      window.removeEventListener("pointerup", resetReordering);
+      window.removeEventListener("pointercancel", resetReordering);
+      window.removeEventListener("dragend", resetReordering);
+    };
+  }, [isReordering]);
 
   // HTML5 Drag and Drop events for reordering
   const handleDragStart = (e: React.DragEvent, index: number) => {
@@ -170,6 +183,7 @@ export const QueuePanel: React.FC = () => {
                           setIsReordering(true);
                         }}
                         onPointerUp={() => setIsReordering(false)}
+                        onPointerCancel={() => setIsReordering(false)}
                         onDragStart={(e) => handleDragStart(e, index)}
                         onDragEnd={handleDragEnd}
                         className="cursor-grab active:cursor-grabbing text-zinc-400 dark:text-zinc-600 hover:text-zinc-600 dark:hover:text-zinc-300 p-1 flex-shrink-0"

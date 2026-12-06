@@ -82,6 +82,14 @@ async function runUnitTests() {
     buildAudioDataUrl("AAAA", "audio/ogg"),
     "data:audio/ogg;base64,AAAA",
   );
+  assert.equal(
+    buildAudioDataUrl("AAAA", "audio/webm"),
+    "data:audio/webm;base64,AAAA",
+  );
+  assert.equal(
+    buildAudioDataUrl("AAAA", "text/html"),
+    "data:audio/wav;base64,AAAA",
+  );
 
   // 3. Global keyboard shortcut resolver & tab navigation tests
   const tabs = ["home", "intake", "playlists", "queue", "profile"] as const;
@@ -327,6 +335,22 @@ async function runServerSitTests() {
     });
     assert.equal(invalidSyncPayload.status, 400);
 
+    const malformedItemSyncPayload = await fetch(`${baseUrl}/api/sync/save`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${loginBody.token}`,
+      },
+      body: JSON.stringify({
+        articles: [{ bad: true }],
+        playlists: [],
+        progress: [],
+        queue: [],
+        preferences: {},
+      }),
+    });
+    assert.equal(malformedItemSyncPayload.status, 400);
+
     const samplePayload = {
       articles: [],
       playlists: [],
@@ -369,6 +393,7 @@ async function runServerSitTests() {
       "http://10.0.0.1/",
       "http://192.168.1.1/",
       "http://100.64.0.1/",
+      "http://nonexistent.invalid-commutebrief-test-host.example/article",
     ];
 
     for (const target of ssrfTargets) {

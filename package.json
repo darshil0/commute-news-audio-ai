@@ -1,7 +1,7 @@
 {
   "name": "commutenews",
   "private": true,
-  "version": "1.9.0",
+  "version": "1.9.4",
   "description": "A premium cross-platform audio-first reading app that converts pasted text and news URLs into personalized, natural-sounding audio summaries for seamless offline listening.",
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "start": "node dist/server.cjs",
     "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true }); require('fs').rmSync('server.js', { force: true })\"",
     "lint": "tsc --noEmit",
-    "test": "NODE_ENV=test tsx scripts/sit_verify.ts",
+    "test": "NODE_ENV=test tsx --test src/utils/search.test.ts && NODE_ENV=test tsx scripts/sit_verify.ts",
     "format": "prettier --write \"**/*.{ts,tsx,json,md,html,css}\""
   },
   "dependencies": {

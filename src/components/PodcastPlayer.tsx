@@ -96,6 +96,12 @@ export const PodcastPlayer: React.FC = () => {
     };
   }, [isExpanded, showSpeedMenu, showSleepMenu, showVolumeMenu]);
 
+  useEffect(() => {
+    if (!currentArticle) {
+      setIsExpanded(false);
+    }
+  }, [currentArticle]);
+
   // Skip handlers using activePos
   const handleForward15 = () => {
     const newPos = Math.min(dur, activePos + 15);
@@ -114,10 +120,14 @@ export const PodcastPlayer: React.FC = () => {
       {/* Mini Player Bar (Persistent above mobile nav / bottom of desktop screens) */}
       <div
         id="player-mini-bar"
-        className="fixed bottom-[59px] md:bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-zinc-900/95 border-t border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-white backdrop-blur-md px-4 py-3 flex items-center justify-between cursor-pointer md:px-8 shadow-lg"
-        onClick={() => setIsExpanded(true)}
+        className="fixed bottom-[59px] md:bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-zinc-900/95 border-t border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-white backdrop-blur-md px-4 py-3 flex items-center justify-between gap-3 md:px-8 shadow-lg"
       >
-        <div className="flex items-center gap-3 min-w-0 flex-1">
+        <button
+          type="button"
+          onClick={() => setIsExpanded(true)}
+          aria-label={`Expand audio player for ${currentArticle.title}`}
+          className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+        >
           {/* Animated Waveform when playing */}
           <div className="w-10 h-10 bg-zinc-100 dark:bg-zinc-800 rounded-lg flex items-center justify-center relative overflow-hidden flex-shrink-0">
             {isPlaying ? (
@@ -144,27 +154,26 @@ export const PodcastPlayer: React.FC = () => {
               </span>
             </p>
           </div>
-        </div>
+        </button>
 
         {/* Mini Controls */}
-        <div
-          className="flex items-center gap-4 flex-shrink-0"
-          onClick={(e) => e.stopPropagation()}
-        >
+        <div className="flex items-center gap-4 flex-shrink-0">
           <button
+            type="button"
             id="mini-prev-btn"
             onClick={playPrev}
             aria-label="Previous track"
-            className="p-1 hover:text-emerald-500 dark:hover:text-emerald-400 text-zinc-600 dark:text-zinc-300 transition-colors hidden sm:block"
+            className="p-1 hover:text-emerald-500 dark:hover:text-emerald-400 text-zinc-600 dark:text-zinc-300 transition-colors hidden sm:block cursor-pointer"
           >
             <SkipBack className="w-5 h-5" />
           </button>
 
           <button
+            type="button"
             id="mini-play-btn"
             onClick={togglePlayPause}
             aria-label={isPlaying ? "Pause" : "Play"}
-            className="w-10 h-10 bg-emerald-500 hover:bg-emerald-400 text-black rounded-full flex items-center justify-center shadow-lg transition-all transform active:scale-95"
+            className="w-10 h-10 bg-emerald-500 hover:bg-emerald-400 text-black rounded-full flex items-center justify-center shadow-lg transition-all transform active:scale-95 cursor-pointer"
           >
             {isPlaying ? (
               <Pause className="w-5 h-5 fill-current text-black" />
@@ -174,19 +183,21 @@ export const PodcastPlayer: React.FC = () => {
           </button>
 
           <button
+            type="button"
             id="mini-next-btn"
             onClick={playNextInQueue}
             aria-label="Next track"
-            className="p-1 hover:text-emerald-500 dark:hover:text-emerald-400 text-zinc-600 dark:text-zinc-300 transition-colors"
+            className="p-1 hover:text-emerald-500 dark:hover:text-emerald-400 text-zinc-600 dark:text-zinc-300 transition-colors cursor-pointer"
           >
             <SkipForward className="w-5 h-5" />
           </button>
 
           <button
+            type="button"
             id="mini-expand-btn"
             onClick={() => setIsExpanded(true)}
             aria-label="Expand player"
-            className="p-1 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors"
+            className="p-1 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors cursor-pointer"
           >
             <ChevronUp className="w-6 h-6" />
           </button>

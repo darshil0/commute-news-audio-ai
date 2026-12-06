@@ -98,6 +98,7 @@ export const PlaylistPanel: React.FC = () => {
   }, [playlists, articles, searchQuery]);
 
   const filteredActiveArticles = useMemo(() => {
+    if (!searchQuery.trim()) return activePlaylistArticles;
     return searchAndFilterArticles(activePlaylistArticles, searchQuery, "All");
   }, [activePlaylistArticles, searchQuery]);
 
@@ -122,6 +123,13 @@ export const PlaylistPanel: React.FC = () => {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (activePlaylistId && !activePlaylist) {
+      setActivePlaylistId(null);
+      setSearchQuery("");
+    }
+  }, [activePlaylistId, activePlaylist]);
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -300,14 +308,15 @@ export const PlaylistPanel: React.FC = () => {
                       </h4>
                     )}
                     {filteredPlaylists.map((pl) => (
-                      <div
+                      <button
+                        type="button"
                         key={pl.id}
                         id={`playlist-card-${pl.id}`}
                         onClick={() => setActivePlaylistId(pl.id)}
-                        className="bg-white dark:bg-zinc-900/40 hover:bg-zinc-50 dark:hover:bg-zinc-900/80 border border-zinc-200 dark:border-zinc-900 hover:border-zinc-300 dark:hover:border-zinc-800 rounded-xl p-4 flex items-center justify-between cursor-pointer transition-all shadow-sm"
+                        className="w-full text-left bg-white dark:bg-zinc-900/40 hover:bg-zinc-50 dark:hover:bg-zinc-900/80 border border-zinc-200 dark:border-zinc-900 hover:border-zinc-300 dark:hover:border-zinc-800 rounded-xl p-4 flex items-center justify-between cursor-pointer transition-all shadow-sm"
                       >
                         <div className="flex items-center gap-3.5 min-w-0">
-                          <div className="w-11 h-11 bg-zinc-100 dark:bg-zinc-800 text-emerald-600 dark:text-emerald-400 rounded-lg flex items-center justify-center">
+                          <div className="w-11 h-11 bg-zinc-100 dark:bg-zinc-800 text-emerald-600 dark:text-emerald-400 rounded-lg flex items-center justify-center flex-shrink-0">
                             <Music className="w-5 h-5" />
                           </div>
                           <div className="min-w-0">
@@ -322,8 +331,8 @@ export const PlaylistPanel: React.FC = () => {
                             </p>
                           </div>
                         </div>
-                        <ChevronRight className="w-5 h-5 text-zinc-400 dark:text-zinc-600" />
-                      </div>
+                        <ChevronRight className="w-5 h-5 text-zinc-400 dark:text-zinc-600 flex-shrink-0" />
+                      </button>
                     ))}
                   </div>
                 )}

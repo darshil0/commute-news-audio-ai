@@ -21,18 +21,12 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { Article } from "../types";
+import { Article, PlaybackProgress } from "../types";
 import { searchAndFilterArticles } from "../utils/search";
 
 type InProgressItem = {
   art: Article;
-  progress: {
-    articleId: string;
-    position: number;
-    duration: number;
-    completed: boolean;
-    lastPlayed: string;
-  };
+  progress: PlaybackProgress;
 };
 
 export const HomeDashboard: React.FC = () => {
@@ -57,7 +51,7 @@ export const HomeDashboard: React.FC = () => {
 
   const [pullDistance, setPullDistance] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [refreshSuccess, setRefreshSuccess] = useState(false);
+  const [refreshMessage, setRefreshMessage] = useState<string | null>(null);
   const touchStartYRef = useRef<number | null>(null);
   const isPullingRef = useRef(false);
   const refreshSuccessTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
@@ -97,12 +91,16 @@ export const HomeDashboard: React.FC = () => {
     setIsRefreshing(true);
     triggerHaptic(30);
     try {
-      await syncWithServer();
-      setRefreshSuccess(true);
+      const synced = await syncWithServer();
+      setRefreshMessage(
+        synced
+          ? "Cloud backup synced successfully!"
+          : "Local feed refreshed cleanly.",
+      );
       if (refreshSuccessTimeoutRef.current)
         clearTimeout(refreshSuccessTimeoutRef.current);
       refreshSuccessTimeoutRef.current = setTimeout(
-        () => setRefreshSuccess(false),
+        () => setRefreshMessage(null),
         2500,
       );
     } catch {
@@ -234,7 +232,7 @@ export const HomeDashboard: React.FC = () => {
 
       {/* Success notification banner */}
       <AnimatePresence>
-        {refreshSuccess && (
+        {refreshMessage && (
           <motion.div
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -243,10 +241,11 @@ export const HomeDashboard: React.FC = () => {
           >
             <div className="flex items-center gap-2 font-mono">
               <Check className="w-4 h-4 text-emerald-500" />
-              <span>Commuter Feed updated successfully!</span>
+              <span>{refreshMessage}</span>
             </div>
             <button
-              onClick={() => setRefreshSuccess(false)}
+              type="button"
+              onClick={() => setRefreshMessage(null)}
               className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 transition-colors"
               aria-label="Close notification"
             >

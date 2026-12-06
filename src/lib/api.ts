@@ -47,7 +47,7 @@ export interface GroundedSource {
 
 /**
  * Shape of the response from `POST /api/articles/search-news`.
- * Produced by Gemini Search Grounding (`gemini-2.5-flash`).
+ * Produced by Gemini Search Grounding (`gemini-4-hydrogen`).
  */
 export interface SearchNewsResponse {
   /** AI-generated headline for the search result. */
@@ -67,12 +67,15 @@ interface TTSResponse {
   mimeType?: string;
 }
 
+const SAFE_AUDIO_MIME_REGEX = /^audio\/[a-z0-9.+-]+$/i;
+
 export function buildAudioDataUrl(
   base64: string,
   explicitMimeType?: string,
 ): string {
-  if (explicitMimeType) {
-    return `data:${explicitMimeType};base64,${base64}`;
+  const cleanedMime = explicitMimeType?.trim();
+  if (cleanedMime && SAFE_AUDIO_MIME_REGEX.test(cleanedMime)) {
+    return `data:${cleanedMime};base64,${base64}`;
   }
   if (base64.startsWith("UklG")) {
     return `data:audio/wav;base64,${base64}`;
@@ -291,12 +294,39 @@ export class ApiService {
       return null;
     }
 
-    const data = await readMaybeJson<SyncData | { empty?: boolean }>(res);
-    if (!data || ("empty" in data && data.empty)) {
+    const rawData = await readMaybeJson<unknown>(res);
+    if (
+      !rawData ||
+      typeof rawData !== "object" ||
+      Array.isArray(rawData) ||
+      ("empty" in rawData && Boolean((rawData as { empty?: unknown }).empty))
+    ) {
       return null;
     }
 
-    return data as SyncData;
+    const candidate = rawData as Partial<SyncData>;
+    if (
+      !Array.isArray(candidate.articles) ||
+      !Array.isArray(candidate.playlists) ||
+      !candidate.preferences ||
+      typeof candidate.preferences !== "object"
+    ) {
+      return null;
+    }
+
+    return {
+      articles: candidate.articles,
+      playlists: candidate.playlists,
+      progress: Array.isArray(candidate.progress) ? candidate.progress : [],
+      preferences: candidate.preferences,
+      queue: Array.isArray(candidate.queue) ? candidate.queue : [],
+      deletedArticles: Array.isArray(candidate.deletedArticles)
+        ? candidate.deletedArticles
+        : undefined,
+      deletedPlaylists: Array.isArray(candidate.deletedPlaylists)
+        ? candidate.deletedPlaylists
+        : undefined,
+    };
   }
 
   /**
@@ -396,11 +426,11 @@ export class ApiService {
 
   /**
    * Generates TTS audio via `POST /api/articles/tts` using the
-   * `gemini-2.5-flash-preview-tts` model.
+   * `gemini-3.8-flash-lite-tts` model.
    * @param text - Text content to synthesize into speech.
    * @param voiceName - Gemini TTS voice name (e.g. `"Zephyr"`, `"Kore"`).
    * @param speed - Playback speed multiplier forwarded to the TTS model.
-   * @returns Base-64 encoded MP3 audio string ready for `HTMLAudioElement`.
+   * @returns Base-64 encoded audio string and MIME type ready for `HTMLAudioElement`.
    * @throws {Error} If the device is offline or TTS synthesis fails.
    */
   static async generateTTS(

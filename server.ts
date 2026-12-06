@@ -19,18 +19,18 @@
  * | POST   | `/api/articles/extract`       | SSRF-safe URL fetch + Gemini summarize   |
  * | POST   | `/api/articles/summarize`     | Summarize raw text via Gemini            |
  * | POST   | `/api/articles/search-news`   | Real-time news via Search Grounding      |
- * | POST   | `/api/articles/tts`           | Text-to-Speech via `gemini-2.5-flash-preview-tts` |
+ * | POST   | `/api/articles/tts`           | Text-to-Speech via `gemini-3.8-flash-lite-tts` |
  *
  * ## Environment Variables
  * - `GEMINI_API_KEY` *(required)* — Google Gemini API key.
  * - `TOKEN_SECRET`  *(required in production)* — HMAC-SHA256 secret for JWT
- *   signing. Defaults to `"dev-only-change-me"` in development.
+ *   signing. Uses an ephemeral cryptographic random secret outside production.
  * - `PORT` *(optional)* — TCP port to listen on. Defaults to `3000`.
  * - `NODE_ENV` — Set to `"production"` to enforce `TOKEN_SECRET` validation.
  *
  * ## Security Controls
  * - Per-IP sliding-window rate limiting on all `/api/articles/*` endpoints.
- * - SSRF protection: blocks private IP ranges on article URL extraction.
+ * - SSRF protection: DNS-resolved & pinned-IP requests blocking private IP ranges on article URL extraction.
  * - Username allowlist regex: `^[a-z0-9_-]{3,32}$`.
  * - JWT signed with HMAC-SHA256; tokens expire after 7 days.
  */
@@ -39,6 +39,8 @@ import express, { NextFunction, Request, Response } from "express";
 import path from "path";
 import fs from "fs/promises";
 import fsSync from "fs";
+import http from "http";
+import https from "https";
 import crypto from "crypto";
 import dns from "dns/promises";
 import net from "net";
@@ -107,6 +109,10 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
 
     let entry = rateLimitStore.get(key);
     if (!entry) {
+      if (rateLimitStore.size >= 10000) {
+        const oldestKey = rateLimitStore.keys().next().value;
+        if (oldestKey) rateLimitStore.delete(oldestKey);
+      }
       entry = { timestamps: [] };
       rateLimitStore.set(key, entry);
     }
@@ -233,7 +239,9 @@ function isPrivateOrInternalIp(ipOrHost: string): boolean {
   return false;
 }
 
-async function assertSafePublicUrl(targetUrl: URL): Promise<void> {
+async function resolveSafePublicIp(
+  targetUrl: URL,
+): Promise<{ address: string; family: 4 | 6 }> {
   if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") {
     throw Object.assign(
       new Error("Only http and https protocols are supported."),
@@ -249,22 +257,127 @@ async function assertSafePublicUrl(targetUrl: URL): Promise<void> {
   }
 
   const cleanHost = targetUrl.hostname.replace(/^\[|\]$/g, "");
-  if (!net.isIP(cleanHost)) {
-    try {
-      const records = await dns.lookup(cleanHost, { all: true });
-      for (const rec of records) {
-        if (isPrivateOrInternalIp(rec.address)) {
-          throw Object.assign(
-            new Error("Access to internal or private addresses is forbidden."),
-            { statusCode: 400 },
-          );
-        }
-      }
-    } catch (err) {
-      if ((err as ApiError).statusCode === 400) throw err;
-      // Allow fallback to Gemini search grounding if DNS lookup fails
+  if (net.isIP(cleanHost)) {
+    if (isPrivateOrInternalIp(cleanHost)) {
+      throw Object.assign(
+        new Error("Access to internal or private addresses is forbidden."),
+        { statusCode: 400 },
+      );
+    }
+    return { address: cleanHost, family: net.isIPv6(cleanHost) ? 6 : 4 };
+  }
+
+  let records: Array<{ address: string; family: number }>;
+  try {
+    records = await dns.lookup(cleanHost, { all: true });
+  } catch {
+    throw Object.assign(
+      new Error("Unable to resolve target hostname safely."),
+      { statusCode: 400 },
+    );
+  }
+
+  if (!records || records.length === 0) {
+    throw Object.assign(
+      new Error("Unable to resolve target hostname safely."),
+      { statusCode: 400 },
+    );
+  }
+
+  for (const rec of records) {
+    if (isPrivateOrInternalIp(rec.address)) {
+      throw Object.assign(
+        new Error("Access to internal or private addresses is forbidden."),
+        { statusCode: 400 },
+      );
     }
   }
+
+  const primary = records[0];
+  return {
+    address: primary.address,
+    family: primary.family === 6 ? 6 : 4,
+  };
+}
+
+function requestWithPinnedIp(
+  targetUrl: URL,
+  pinned: { address: string; family: 4 | 6 },
+): Promise<{ statusCode: number; location?: string; body: string }> {
+  return new Promise((resolve, reject) => {
+    const client = targetUrl.protocol === "https:" ? https : http;
+    const pinnedLookup: http.AgentOptions["lookup"] = (
+      _hostname,
+      options,
+      callback,
+    ) => {
+      if (options && (options as { all?: boolean }).all) {
+        (
+          callback as unknown as (
+            err: NodeJS.ErrnoException | null,
+            addresses: Array<{ address: string; family: number }>,
+          ) => void
+        )(null, [{ address: pinned.address, family: pinned.family }]);
+      } else {
+        callback(null, pinned.address, pinned.family);
+      }
+    };
+
+    const req = client.request(
+      targetUrl,
+      {
+        method: "GET",
+        headers: {
+          "User-Agent": "Mozilla/5.0",
+          Accept: "text/html,application/xhtml+xml",
+        },
+        lookup: pinnedLookup,
+        timeout: 6000,
+      },
+      (res) => {
+        const statusCode = res.statusCode ?? 0;
+        const rawLocation = res.headers.location;
+        const location = Array.isArray(rawLocation)
+          ? rawLocation[0]
+          : rawLocation;
+
+        if (statusCode >= 300 && statusCode < 400 && location) {
+          res.resume();
+          resolve({ statusCode, location, body: "" });
+          return;
+        }
+
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        const maxBytes = 2 * 1024 * 1024; // 2 MB cap
+
+        res.on("data", (chunk: Buffer) => {
+          totalBytes += chunk.length;
+          if (totalBytes > maxBytes) {
+            res.destroy();
+            resolve({ statusCode, body: Buffer.concat(chunks).toString("utf-8") });
+            return;
+          }
+          chunks.push(chunk);
+        });
+
+        res.on("end", () => {
+          resolve({
+            statusCode,
+            body: Buffer.concat(chunks).toString("utf-8"),
+          });
+        });
+
+        res.on("error", (err) => reject(err));
+      },
+    );
+
+    req.on("timeout", () => {
+      req.destroy(new Error("Upstream request timed out"));
+    });
+    req.on("error", (err) => reject(err));
+    req.end();
+  });
 }
 
 async function fetchPublicHtmlSafely(initialUrl: URL): Promise<string> {
@@ -272,25 +385,20 @@ async function fetchPublicHtmlSafely(initialUrl: URL): Promise<string> {
   const maxRedirects = 3;
 
   for (let i = 0; i <= maxRedirects; i++) {
-    await assertSafePublicUrl(currentUrl);
-    const response = await fetch(currentUrl.href, {
-      headers: { "User-Agent": "Mozilla/5.0" },
-      redirect: "manual",
-      signal: AbortSignal.timeout(6000),
-    });
+    const pinned = await resolveSafePublicIp(currentUrl);
+    const response = await requestWithPinnedIp(currentUrl, pinned);
 
     if (
-      response.status >= 300 &&
-      response.status < 400 &&
-      response.headers.get("location")
+      response.statusCode >= 300 &&
+      response.statusCode < 400 &&
+      response.location
     ) {
-      const nextHref = response.headers.get("location")!;
-      currentUrl = new URL(nextHref, currentUrl);
+      currentUrl = new URL(response.location, currentUrl);
       continue;
     }
 
-    if (response.ok) {
-      return await response.text();
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return response.body;
     }
     return "";
   }
@@ -518,21 +626,109 @@ function verifyPasswordHash(
   return crypto.timingSafeEqual(derived, stored);
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isValidTombstoneArray(arr: unknown): boolean {
+  if (arr === undefined) return true;
+  if (!Array.isArray(arr) || arr.length > 500) return false;
+  return arr.every(
+    (item) =>
+      isPlainObject(item) &&
+      typeof item.id === "string" &&
+      typeof item.deletedAt === "string",
+  );
+}
+
 function isValidSyncPayload(body: unknown): body is Record<string, unknown> {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
-  const obj = body as Record<string, unknown>;
-  if (!Array.isArray(obj.articles)) return false;
-  if (!Array.isArray(obj.playlists)) return false;
-  if (!Array.isArray(obj.progress)) return false;
-  if (!Array.isArray(obj.queue)) return false;
+  if (!isPlainObject(body)) return false;
+  if (!Array.isArray(body.articles) || body.articles.length > 2000) return false;
+  if (!Array.isArray(body.playlists) || body.playlists.length > 500)
+    return false;
+  if (!Array.isArray(body.progress) || body.progress.length > 2000) return false;
+  if (!Array.isArray(body.queue) || body.queue.length > 2000) return false;
+  if (!isPlainObject(body.preferences)) return false;
+
+  const validArticles = body.articles.every(
+    (art) =>
+      isPlainObject(art) &&
+      typeof art.id === "string" &&
+      typeof art.title === "string" &&
+      typeof art.summary === "string" &&
+      typeof art.isSaved === "boolean" &&
+      typeof art.isDownloaded === "boolean" &&
+      typeof art.createdAt === "string",
+  );
+  if (!validArticles) return false;
+
+  const validPlaylists = body.playlists.every(
+    (pl) =>
+      isPlainObject(pl) &&
+      typeof pl.id === "string" &&
+      typeof pl.name === "string" &&
+      Array.isArray(pl.articleIds) &&
+      pl.articleIds.every((id) => typeof id === "string"),
+  );
+  if (!validPlaylists) return false;
+
+  const validProgress = body.progress.every(
+    (prog) =>
+      isPlainObject(prog) &&
+      typeof prog.articleId === "string" &&
+      typeof prog.position === "number" &&
+      Number.isFinite(prog.position) &&
+      typeof prog.duration === "number" &&
+      Number.isFinite(prog.duration) &&
+      typeof prog.completed === "boolean" &&
+      typeof prog.lastPlayed === "string",
+  );
+  if (!validProgress) return false;
+
+  if (!body.queue.every((id) => typeof id === "string")) return false;
+
+  const prefs = body.preferences;
   if (
-    !obj.preferences ||
-    typeof obj.preferences !== "object" ||
-    Array.isArray(obj.preferences)
+    typeof prefs.summaryLength !== "string" ||
+    typeof prefs.summaryTone !== "string" ||
+    typeof prefs.voiceName !== "string" ||
+    typeof prefs.theme !== "string" ||
+    typeof prefs.playbackSpeed !== "number" ||
+    !Number.isFinite(prefs.playbackSpeed)
   ) {
     return false;
   }
+
+  if (
+    !isValidTombstoneArray(body.deletedArticles) ||
+    !isValidTombstoneArray(body.deletedPlaylists)
+  ) {
+    return false;
+  }
+
   return true;
+}
+
+const userSyncLocks = new Map<string, Promise<void>>();
+async function withUserSyncLock<T>(
+  username: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const previous = userSyncLocks.get(username) ?? Promise.resolve();
+  let release!: () => void;
+  const nextLock = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  userSyncLocks.set(username, nextLock);
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (userSyncLocks.get(username) === nextLock) {
+      userSyncLocks.delete(username);
+    }
+  }
 }
 
 function resolveUserSyncPath(username: string): string | null {
@@ -661,9 +857,16 @@ export async function createApp() {
         return;
       }
 
+      const username = req.username;
       const tmpFile = `${syncFile}.${crypto.randomBytes(6).toString("hex")}.tmp`;
-      await fs.writeFile(tmpFile, JSON.stringify(req.body, null, 2), "utf-8");
-      await fs.rename(tmpFile, syncFile);
+      await withUserSyncLock(username, async () => {
+        await fs.writeFile(
+          tmpFile,
+          JSON.stringify(req.body, null, 2),
+          "utf-8",
+        );
+        await fs.rename(tmpFile, syncFile);
+      });
       res.json({ success: true, timestamp: Date.now() });
     }),
   );
@@ -720,7 +923,7 @@ export async function createApp() {
         return;
       }
 
-      await assertSafePublicUrl(parsedUrl);
+      await resolveSafePublicIp(parsedUrl);
 
       let html = "";
       try {

@@ -64,6 +64,7 @@ export const ProfilePanel: React.FC = () => {
     return () => {
       if (currentPreviewAudio) {
         currentPreviewAudio.pause();
+        currentPreviewAudio.src = "";
       }
       if (syncTimeoutRef.current) {
         clearTimeout(syncTimeoutRef.current);
@@ -205,6 +206,19 @@ export const ProfilePanel: React.FC = () => {
     if (!username.trim() || !password.trim()) {
       setAuthError("All fields are required.");
       return;
+    }
+
+    if (!isLogin) {
+      if (!/^[a-zA-Z0-9_-]{3,32}$/.test(username.trim())) {
+        setAuthError(
+          "Username must be 3–32 characters using letters, numbers, underscores, or hyphens.",
+        );
+        return;
+      }
+      if (password.length < 8 || password.length > 256) {
+        setAuthError("Password must be between 8 and 256 characters.");
+        return;
+      }
     }
 
     try {
@@ -386,12 +400,20 @@ export const ProfilePanel: React.FC = () => {
                   id="auth-username"
                   type="text"
                   required
+                  minLength={isLogin ? undefined : 3}
+                  maxLength={isLogin ? undefined : 32}
+                  pattern={isLogin ? undefined : "[a-zA-Z0-9_-]{3,32}"}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="Username"
                   className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg py-2 pl-10 pr-4 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-all"
                 />
               </div>
+              {!isLogin && (
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
+                  3–32 characters (letters, numbers, underscores, or hyphens)
+                </p>
+              )}
             </div>
 
             <div>
@@ -409,12 +431,19 @@ export const ProfilePanel: React.FC = () => {
                   id="auth-password"
                   type="password"
                   required
+                  minLength={isLogin ? undefined : 8}
+                  maxLength={isLogin ? undefined : 256}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Password"
                   className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg py-2 pl-10 pr-4 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-all"
                 />
               </div>
+              {!isLogin && (
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
+                  Minimum 8 characters
+                </p>
+              )}
             </div>
 
             {authError && (

@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.4] - 2026-12-06
+
+### 🔧 Search Fixes, Backend Hardening, Persistent Sync & Player/UI Polish
+
+- **Search & Unit Test Suite (`src/utils/search.ts`, `package.json`)**: Stripped leading and trailing punctuation marks in `tokenize()` so queries with punctuation match reliably, and updated `npm test` to run both `src/utils/search.test.ts` (17 tests) and `scripts/sit_verify.ts`.
+- **Server Connection Pinning, Locking & Validation (`server.ts`, `src/lib/api.ts`)**: Failed closed on unresolvable hostnames and pinned validated public IPs during article URL extraction; added per-user write locks around sync file saves, bounded `rateLimitStore`, validated sync item structures and client `getBackupData()` responses, and restricted `buildAudioDataUrl` explicit MIME overrides to `audio/*`.
+- **Persistent Tombstones, Account Isolation & Playback (`src/types.ts`, `src/lib/db.ts`, `src/context/AppContext.tsx`)**: Persisted article and playlist deletion tombstones in IndexedDB across browser reloads, isolated local libraries and cached `<audio>` elements when switching signed-in accounts, cleaned up active progress intervals reliably, and enabled word-offset seeking plus live playback speed updates during offline Web Speech synthesis.
+- **Playlist, Queue, Player, Dashboard & Profile UI Fixes**: Preserved custom playlist track ordering when search is empty, converted playlist cards and mini-player track details to semantic `<button>` elements, fixed `QueuePanel` drag-lockout state via window pointer/drag listeners, auto-collapsed `PodcastPlayer` when the active track is removed, surfaced accurate local vs. cloud sync banners in `HomeDashboard`, and added signup input validation hints in `ProfilePanel`.
+- **Verification**: Extended unit and server verification checks in `scripts/sit_verify.ts`; verified `npm test`, `npm run lint`, and `npm run build` pass with zero errors.
+
 ## [1.9.3] - 2026-12-06
 
 ### ⌨️ Desktop Global Keyboard Shortcuts & Accessibility

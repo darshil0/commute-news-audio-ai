@@ -105,6 +105,13 @@ This document maps the **CommuteBrief / CommuteNews** codebase components to the
 - [x] Integrate global shortcuts (`Space`, `N`, `P`, `J`, `K`, `?`, `Escape`), desktop header trigger, and accessible Keyboard Shortcuts modal in `src/App.tsx`.
 - [x] Add unit assertions covering shortcut resolution and safety guards to `scripts/sit_verify.ts`.
 
+### Phase 11: Audit Remediation — Search Tests, SSRF/DNS Pinning, Sync Isolation & Player/Playlist Fixes (Completed)
+
+- [x] Strip punctuation in `tokenize()` (`src/utils/search.ts`) and run `src/utils/search.test.ts` inside `npm test`.
+- [x] Harden `server.ts` SSRF defense (fail closed on DNS lookup errors, pin resolved public IP during HTTP/HTTPS fetches, validate redirect hops and response size), add per-user sync write locks + stricter `isValidSyncPayload`, and guard client `SyncData` & `audio/*` MIME types in `src/lib/api.ts`.
+- [x] Fix playlist track order override, keyboard accessibility on playlist cards & mini-player, `QueuePanel` drag-state reset, `HomeDashboard` sync status banner, and `ProfilePanel` signup constraints.
+- [x] Persist deletion tombstones in `src/lib/db.ts` + `AppContext.tsx`, isolate local store across user switches, evict stale audio cache/intervals, and support live seeking & speed updates in `SpeechSynthesis` playback.
+
 ---
 
 ## 🐛 Bugs, Errors, and Defects Fixed Thus Far
@@ -145,6 +152,10 @@ This document maps the **CommuteBrief / CommuteNews** codebase components to the
 | **DEF-32** | UI / Modals       | `window.alert` (`ProfilePanel`) and `window.confirm` (`HomeDashboard`, `PlaylistPanel`) violated sandbox constraints. Replaced with dismissible inline error banners and `role="dialog"` confirmation modals. | Medium   |
 | **DEF-33** | UI / Theme Parity | `ProfilePanel.tsx` hardcoded dark mode classes and `src/index.css` retained indigo tokens. Refactored both to full light/dark mode parity on emerald palette. | High     |
 | **DEF-34** | UI / Accessibility| Mobile mini-player overlapped nav, `<textarea rows={2.5}>` was invalid, `QueuePanel` combined Framer/HTML5 drags with unstable keys, sliders lacked `aria-label`s, and `IntakePanel` didn't verify grounded URL protocols. Fixed all across components. | Medium   |
+| **DEF-35** | Search / Tests    | `tokenize()` left punctuation attached to tokens, failing `src/utils/search.test.ts`, and `npm test` omitted `search.test.ts`. Fixed punctuation stripping and updated `npm test`. | Medium   |
+| **DEF-36** | Playlist / UI     | `PlaylistPanel` re-sorted custom track order by `createdAt` when search was empty and used non-interactive `<div>` cards; `QueuePanel` pointer state could lock swipe-delete; `PodcastPlayer` mini-bar lacked clean semantics. Fixed all UI bugs. | High     |
+| **DEF-37** | Server / Security | DNS lookup failures in `assertSafePublicUrl` bypassed blocking and `fetch` re-resolved DNS; sync lacked per-user write locks, strict item checks, client runtime validation, and `audio/*` MIME check. Hardened end-to-end. | High     |
+| **DEF-38** | State / Playback  | In-memory tombstones were lost on reload, account switches merged prior user local data, stale audio cache/timers persisted, and Web Speech didn't apply seeks or live speed changes. Fixed all in `db.ts` and `AppContext.tsx`. | High     |
 
 ---
 
