@@ -3,21 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/**
- * @file src/components/PodcastPlayer.tsx
- * @description Persistent audio player and full-screen player overlay for CommuteBrief.
- *
- * Implements:
- * - Persistent mini-player bar at bottom of the viewport with play/pause and progress scrubbing.
- * - Expanded full-screen player modal dialog with album artwork, title, and category tags.
- * - Hardware volume slider directly controlling HTMLAudioElement and SpeechSynthesis gain.
- * - Granular playback speed slider (`0.5x` to `2.0x`) with quick preset buttons.
- * - Configurable sleep timer (5m to 60m) with live countdown.
- * - 15-second skip backward/forward controls with responsive layout.
- * - Offline/SpeechSynthesis badge indicator.
- */
-
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useApp } from "../context/AppContext";
 import {
   Play,
@@ -45,9 +31,9 @@ export const PodcastPlayer: React.FC = () => {
     playNextInQueue,
     playPrev,
     setPlaybackSpeed,
+    setVolume,
     setSleepTimer,
     updatePlaybackPosition,
-    setVolume,
     downloadArticleAudio,
     clearPlaybackError,
   } = useApp();
@@ -58,8 +44,9 @@ export const PodcastPlayer: React.FC = () => {
   const [showVolumeMenu, setShowVolumeMenu] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [dragPos, setDragPos] = useState<number | null>(null);
+  const menusRef = useRef<HTMLDivElement | null>(null);
 
-  const { currentArticleId, isPlaying, speed, sleepTimerDuration, volume } =
+  const { currentArticleId, isPlaying, speed, volume, sleepTimerDuration } =
     playbackState;
   const currentArticle = articles.find((a) => a.id === currentArticleId);
   const currentProgress = progress.find(
@@ -77,17 +64,34 @@ export const PodcastPlayer: React.FC = () => {
     return `${m}:${s < 10 ? "0" : ""}${s}`;
   };
 
-  // Close expanded overlay on Escape key
+  // Close submenus on outside click and Escape key; collapse expanded overlay on Escape
   useEffect(() => {
     if (!isExpanded) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setIsExpanded(false);
+        if (showSpeedMenu || showSleepMenu || showVolumeMenu) {
+          setShowSpeedMenu(false);
+          setShowSleepMenu(false);
+          setShowVolumeMenu(false);
+        } else {
+          setIsExpanded(false);
+        }
+      }
+    };
+    const handlePointerDown = (e: PointerEvent) => {
+      if (menusRef.current && !menusRef.current.contains(e.target as Node)) {
+        setShowSpeedMenu(false);
+        setShowSleepMenu(false);
+        setShowVolumeMenu(false);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isExpanded]);
+    window.addEventListener("pointerdown", handlePointerDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [isExpanded, showSpeedMenu, showSleepMenu, showVolumeMenu]);
 
   // Skip handlers using activePos
   const handleForward15 = () => {
@@ -104,10 +108,10 @@ export const PodcastPlayer: React.FC = () => {
 
   return (
     <>
-      {/* Mini Player Bar (Persistent at bottom of screens) */}
+      {/* Mini Player Bar (Persistent above mobile nav / bottom of desktop screens) */}
       <div
         id="player-mini-bar"
-        className="fixed bottom-14 md:bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-zinc-900/95 border-t border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-white backdrop-blur-md px-4 py-3 flex items-center justify-between cursor-pointer md:px-8 shadow-lg"
+        className="fixed bottom-[59px] md:bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-zinc-900/95 border-t border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-white backdrop-blur-md px-4 py-3 flex items-center justify-between cursor-pointer md:px-8 shadow-lg"
         onClick={() => setIsExpanded(true)}
       >
         <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -221,7 +225,11 @@ export const PodcastPlayer: React.FC = () => {
                 ) : (
                   <button
                     id="expanded-download-btn"
-                    onClick={() => downloadArticleAudio(currentArticle.id)}
+                    onClick={() => {
+                      void downloadArticleAudio(currentArticle.id).catch(
+                        () => {},
+                      );
+                    }}
                     aria-label="Download audio"
                     className="p-2 text-zinc-500 dark:text-zinc-400 hover:text-emerald-500 dark:hover:text-emerald-400 transition-colors"
                     title="Download offline audio copy"
@@ -260,6 +268,7 @@ export const PodcastPlayer: React.FC = () => {
               <div className="w-full mt-4">
                 <input
                   type="range"
+                  aria-label="Playback progress"
                   min="0"
                   max={dur}
                   step="0.1"
@@ -282,6 +291,11 @@ export const PodcastPlayer: React.FC = () => {
                       updatePlaybackPosition(dragPos);
                       setDragPos(null);
                     }
+                  }}
+                  onKeyUp={(e) => {
+                    const v = parseFloat((e.target as HTMLInputElement).value);
+                    updatePlaybackPosition(v);
+                    setDragPos(null);
                   }}
                   className="w-full accent-emerald-500 cursor-pointer bg-zinc-200 dark:bg-zinc-800 h-1.5 rounded-lg appearance-none no-swipe"
                 />
@@ -309,7 +323,7 @@ export const PodcastPlayer: React.FC = () => {
                   className="p-3 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition-colors relative flex items-center justify-center"
                   title="Rewind 15 seconds"
                 >
-                  <span className="text-[9px] font-bold font-mono absolute top-4">
+                  <span className="text-[9px] font-bold font-mono absolute top-4.5">
                     15
                   </span>
                   <Timer className="w-6 h-6 rotate-180 text-zinc-500 dark:text-zinc-400" />
@@ -335,7 +349,7 @@ export const PodcastPlayer: React.FC = () => {
                   className="p-3 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition-colors relative flex items-center justify-center"
                   title="Forward 15 seconds"
                 >
-                  <span className="text-[9px] font-bold font-mono absolute top-4">
+                  <span className="text-[9px] font-bold font-mono absolute top-4.5">
                     15
                   </span>
                   <Timer className="w-6 h-6 text-zinc-500 dark:text-zinc-400" />
@@ -353,7 +367,10 @@ export const PodcastPlayer: React.FC = () => {
             </div>
 
             {/* Quick Actions (Sleep, Speed, Queue) */}
-            <div className="bg-zinc-50 dark:bg-zinc-900/60 border-t border-zinc-200 dark:border-zinc-900 p-6 flex items-center justify-around text-sm">
+            <div
+              ref={menusRef}
+              className="bg-zinc-50 dark:bg-zinc-900/60 border-t border-zinc-200 dark:border-zinc-900 p-6 flex items-center justify-around text-sm"
+            >
               {/* Playback Speed Menu */}
               <div className="relative">
                 <button
@@ -385,6 +402,7 @@ export const PodcastPlayer: React.FC = () => {
                     <div className="flex flex-col gap-1">
                       <input
                         type="range"
+                        aria-label="Playback speed"
                         min="0.5"
                         max="2.0"
                         step="0.05"
@@ -507,6 +525,7 @@ export const PodcastPlayer: React.FC = () => {
                     </div>
                     <input
                       type="range"
+                      aria-label="Audio volume"
                       min="0"
                       max="1"
                       step="0.05"
@@ -521,10 +540,10 @@ export const PodcastPlayer: React.FC = () => {
                 )}
               </div>
 
-              {/* AirPlay / Cast style decorative status */}
-              <div className="flex items-center text-zinc-400 hover:text-zinc-700 dark:hover:text-white transition-colors cursor-pointer gap-1">
-                <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span>
-                <span className="text-xs font-mono">commutenews v1</span>
+              <div className="hidden sm:flex items-center text-zinc-500 dark:text-zinc-400 gap-1.5">
+                <span className="text-xs font-mono">
+                  {currentArticle.voiceName}
+                </span>
               </div>
             </div>
           </motion.div>
@@ -538,16 +557,18 @@ export const PodcastPlayer: React.FC = () => {
             initial={{ opacity: 0, y: 50, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
-            className="fixed bottom-20 left-4 right-4 md:left-auto md:right-8 md:w-96 z-50 bg-red-950/95 border border-red-800 text-red-200 rounded-xl p-4 shadow-2xl backdrop-blur-md flex items-start gap-3"
+            className="fixed bottom-20 left-4 right-4 md:left-auto md:right-8 md:w-96 z-50 bg-red-50/95 dark:bg-red-950/95 border border-red-200 dark:border-red-800 text-red-900 dark:text-red-200 rounded-xl p-4 shadow-2xl backdrop-blur-md flex items-start gap-3"
           >
-            <div className="p-1 bg-red-900/50 rounded-lg text-red-400 mt-0.5 flex-shrink-0">
-              <span className="text-sm font-bold">⚠️</span>
+            <div className="p-1 bg-red-100 dark:bg-red-900/50 rounded-lg text-red-600 dark:text-red-400 mt-0.5 flex-shrink-0">
+              <span className="text-sm font-bold" aria-hidden="true">
+                !
+              </span>
             </div>
             <div className="flex-1 min-w-0">
-              <h5 className="font-semibold text-xs text-white">
+              <h5 className="font-semibold text-xs text-red-950 dark:text-white">
                 Playback Issue
               </h5>
-              <p className="text-[11px] text-red-300 mt-1 leading-relaxed">
+              <p className="text-[11px] text-red-700 dark:text-red-300 mt-1 leading-relaxed">
                 {playbackState.playbackError}
               </p>
             </div>
@@ -556,7 +577,8 @@ export const PodcastPlayer: React.FC = () => {
                 e.stopPropagation();
                 clearPlaybackError();
               }}
-              className="p-1 hover:bg-red-900/30 rounded-full text-red-400 hover:text-red-200 transition-colors flex-shrink-0"
+              aria-label="Dismiss playback error"
+              className="p-1 hover:bg-red-100 dark:hover:bg-red-900/30 rounded-full text-red-500 dark:text-red-400 hover:text-red-800 dark:hover:text-red-200 transition-colors flex-shrink-0"
             >
               <X className="w-4 h-4" />
             </button>

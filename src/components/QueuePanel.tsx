@@ -31,6 +31,7 @@ export const QueuePanel: React.FC = () => {
     triggerHaptic,
   } = useApp();
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+  const [isReordering, setIsReordering] = useState(false);
 
   const { queue, currentArticleId } = playbackState;
   const queueArticles = queue
@@ -40,6 +41,7 @@ export const QueuePanel: React.FC = () => {
   // HTML5 Drag and Drop events for reordering
   const handleDragStart = (e: React.DragEvent, index: number) => {
     setDraggedIndex(index);
+    setIsReordering(true);
     e.dataTransfer.effectAllowed = "move";
     try {
       e.dataTransfer.setData("text/plain", String(index));
@@ -54,9 +56,19 @@ export const QueuePanel: React.FC = () => {
 
   const handleDrop = (e: React.DragEvent, targetIndex: number) => {
     e.preventDefault();
-    if (draggedIndex === null || draggedIndex === targetIndex) return;
+    if (draggedIndex === null || draggedIndex === targetIndex) {
+      setDraggedIndex(null);
+      setIsReordering(false);
+      return;
+    }
     reorderQueue(draggedIndex, targetIndex);
     setDraggedIndex(null);
+    setIsReordering(false);
+  };
+
+  const handleDragEnd = () => {
+    setDraggedIndex(null);
+    setIsReordering(false);
   };
 
   const handleSwipeDelete = (artId: string, info: PanInfo) => {
@@ -118,7 +130,7 @@ export const QueuePanel: React.FC = () => {
 
               return (
                 <motion.div
-                  key={`${art.id}-${index}`}
+                  key={art.id}
                   layout
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -136,13 +148,11 @@ export const QueuePanel: React.FC = () => {
 
                   {/* Draggable Front Card */}
                   <motion.div
-                    drag="x"
+                    drag={isReordering ? false : "x"}
                     dragConstraints={{ left: -140, right: 0 }}
                     dragElastic={0.15}
                     dragSnapToOrigin={true}
                     onDragEnd={(_, info) => handleSwipeDelete(art.id, info)}
-                    draggable
-                    onDragStart={(e) => handleDragStart(e, index)}
                     onDragOver={handleDragOver}
                     onDrop={(e) => handleDrop(e, index)}
                     className={`relative z-10 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800/90 rounded-xl p-3.5 flex items-center justify-between transition-shadow shadow-sm ${
@@ -154,8 +164,17 @@ export const QueuePanel: React.FC = () => {
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       {/* Drag Handle */}
                       <div
+                        draggable
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          setIsReordering(true);
+                        }}
+                        onPointerUp={() => setIsReordering(false)}
+                        onDragStart={(e) => handleDragStart(e, index)}
+                        onDragEnd={handleDragEnd}
                         className="cursor-grab active:cursor-grabbing text-zinc-400 dark:text-zinc-600 hover:text-zinc-600 dark:hover:text-zinc-300 p-1 flex-shrink-0"
                         title="Drag to reorder"
+                        aria-label={`Reorder ${art.title}`}
                       >
                         <GripVertical className="w-4 h-4" />
                       </div>

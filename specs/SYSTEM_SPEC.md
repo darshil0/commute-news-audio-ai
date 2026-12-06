@@ -11,12 +11,12 @@
 ### In-Scope Capabilities
 
 1. **Article, Link & Live Search Intake**:
-   - URL extraction and text summarization via Express `/api/extract` and `/api/summarize` proxy routes.
+   - URL extraction and text summarization via Express `/api/articles/extract` and `/api/articles/summarize` proxy routes.
    - Real-time Gemini Search Grounding via Express `/api/articles/search-news` proxy route, allowing users to search real-time news articles or topics before generating audio summaries.
    - Grounded web sources / citations extraction and display.
    - Voice profile customization (Zephyr, Kore, Charon, Puck, Fenrir) with live audition preview capabilities.
 2. **Audio Synthesis & Playback**:
-   - Server-side TTS synthesis via Gemini / `@google/genai` API (`/api/tts`).
+   - Server-side TTS synthesis via Gemini / `@google/genai` API (`/api/articles/tts`).
    - Browser-native `window.speechSynthesis` graceful fallback when offline or when API limits/errors occur.
    - Custom audio player controls: Play/Pause, Seek Bar, Volume, Skip Next/Previous, Sleep Timer, and Speed Control (`0.5x` to `2.0x` with quick presets).
 3. **Queue & Playlist Management**:
@@ -46,27 +46,31 @@ Data is stored server-side under `data/sync_{username}.json` and communicated vi
 
 - **Properties**:
   - `id` (`string`, required): Unique identifier (`crypto.randomUUID()`).
-  - `title` (`string`, required, max 256 chars): Title of the article or news brief.
-  - `summary` (`string`, required, max 4096 chars): Gemini-generated concise summary text.
-  - `originalText` (`string`, optional, max 32768 chars): Extracted raw article text.
-  - `sourceUrl` (`string`, optional, max 1024 chars): Original source website URL.
-  - `category` (`string`, required, max 64 chars): News category (e.g. Technology, Business, Science, World).
-  - `tags` (`array` of `string`, max 10 items): Topic search tags.
-  - `duration` (`number`, required): Audio duration in seconds.
-  - `progress` (`number`, required): Saved playback offset in seconds.
-  - `voice` (`string`, required, max 32 chars): Selected TTS voice profile (Zephyr, Kore, Charon, Puck, Fenrir).
+  - `title` (`string`, required): Title of the article or news brief.
+  - `author` (`string`, optional): Author attribution.
+  - `summary` (`string`, required): Gemini-generated concise summary text.
+  - `originalText` (`string`, optional): Extracted or pasted raw article text.
+  - `url` (`string`, optional): Original source website URL.
+  - `category` (`string`, required): News category (e.g. Technology, Science & Environment, Personal Feed).
+  - `tags` (`array` of `string`): Topic search tags.
+  - `duration` (`number`, optional): Audio duration in seconds.
+  - `voiceName` (`string`, required): Selected TTS voice profile (Zephyr, Kore, Charon, Puck, Fenrir).
   - `createdAt` (`string`, required): ISO creation timestamp.
-  - `isSaved` (`boolean`, optional): Bookmarked status flag.
-  - `isDownloaded` (`boolean`, optional): Local audio cache flag.
+  - `updatedAt` (`string`, optional): ISO last-updated timestamp used for bi-directional sync reconciliation.
+  - `isSaved` (`boolean`, required): Bookmarked status flag.
+  - `isDownloaded` (`boolean`, required): Local IndexedDB audio cache flag.
+  - `playCount` (`number`, required): Number of times played.
 
 #### Entity: `Playlist` (`UserPlaylist`)
 
 - **Properties**:
   - `id` (`string`, required): Unique playlist identifier (`crypto.randomUUID()`).
-  - `name` (`string`, required, max 128 chars): User-defined playlist title.
-  - `description` (`string`, optional, max 512 chars): Optional playlist overview.
-  - `articleIds` (`array` of `string`, max 100 items): Ordered list of `Article` IDs in the playlist.
+  - `name` (`string`, required): User-defined playlist title.
+  - `description` (`string`, optional): Optional playlist overview.
+  - `articleIds` (`array` of `string`): Ordered list of `Article` IDs in the playlist.
+  - `tags` (`array` of `string`, optional): Optional playlist tags.
   - `createdAt` (`string`, required): ISO creation timestamp.
+  - `updatedAt` (`string`, optional): ISO last-updated timestamp used for bi-directional sync reconciliation.
 
 #### Entity: `UserPreferences` (`UserSettings`)
 
@@ -81,22 +85,22 @@ Data is stored server-side under `data/sync_{username}.json` and communicated vi
 
 ### 3.2 Security & Authorization Model
 
-The Express server enforces JWT-based authorization and input security:
+The Express server enforces HMAC-signed session token authorization and input security:
 
-1. **User Authorization Isolation**: Sync requests require `Authorization: Bearer <token>` verified using server `TOKEN_SECRET`.
-2. **Username Safety**: Username allowlist regex (`/^[a-z0-9_-]{3,32}$/`) prevents path traversal attacks when referencing `data/sync_{username}.json`.
-3. **Payload Boundary Limits**: Route limiters and JSON body bounds prevent oversized sync submissions.
-4. **Local IndexedDB Security**: Local client data is scoped within browser IndexedDB (`commutenews_db`).
+1. **User Authorization Isolation**: Sync requests require `Authorization: Bearer <token>` verified using `TOKEN_SECRET` (cryptographically random fallback generated per-process outside production; strictly required in production) and `crypto.timingSafeEqual`. Session tokens remain strictly in client memory state.
+2. **Username Safety & Path Confinement**: Username allowlist regex (`/^[a-z0-9_-]{3,32}$/`) and explicit path separator confinement (`DATA_DIR + path.sep`) prevent path traversal attacks when referencing `data/sync_{username}.json`.
+3. **Payload & Network Boundary Limits**: Route limiters, JSON body bounds, sync payload schema validation, DNS-resolved SSRF checks, and manual redirect validation protect backend endpoints.
+4. **Local IndexedDB Security**: Local client data is scoped within browser IndexedDB (`commutenews_db`), while session tokens are never stored in `localStorage`.
 
 ---
 
 ### 3.3 Synchronization Logic & Conflict Resolution
 
-1. **Offline-First Local Writes**: Client mutations immediately write to local IndexedDB (`src/lib/db.ts`) for zero-latency UI reactivity.
+1. **Offline-First Local Writes**: Client mutations update in-memory refs immediately and write to local IndexedDB (`src/lib/db.ts`) for zero-latency UI reactivity.
 2. **Bi-Directional Server Sync**:
    - `syncWithServer()` fetches latest backup via `ApiService.getBackupData(token)` and pushes merged data via `ApiService.backupData(token, payload)`.
-3. **Conflict Resolution Strategy**: Atomic timestamp-based merging (`createdAt`) guarantees last-write wins without data loss.
-4. **Audio Binary Handling**: Raw synthesized audio buffers or audio base64 are stored locally in IndexedDB / Web Audio cache, keeping sync JSON payloads lean.
+3. **Conflict Resolution Strategy**: Last-write-wins timestamp merging (`updatedAt ?? createdAt` for articles/playlists, `lastPlayed` for playback progress) paired with tombstoned deletion tracking (`deletedArticleIdsRef`, `deletedPlaylistIdsRef`) and `localPrefsDirtyRef` prevents deleted records from resurrecting or local edits from being overwritten.
+4. **Audio Binary Handling**: Raw synthesized audio buffers or base64 strings are stored locally in IndexedDB, preserving per-device `isDownloaded` flags accurately.
 
 ---
 
@@ -175,10 +179,10 @@ The search engine features a high-performance tokenized fuzzy search implementat
 
 | ID         | Category       | Acceptance Criteria                                                                                                                                                           |
 | ---------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **AC-1.1** | Intake         | Submitting a valid text or URL invokes server endpoints `/api/extract` or `/api/summarize` and returns a structured brief title and summary.                                  |
+| **AC-1.1** | Intake         | Submitting a valid text or URL invokes server endpoints `/api/articles/extract` or `/api/articles/summarize` and returns a structured brief title and summary.                         |
 | **AC-1.2** | Intake         | Missing or invalid URLs present user-friendly error feedback without crashing the application.                                                                                |
 | **AC-2.1** | Voice          | The Profile panel displays 5 distinct voice profiles (Zephyr, Kore, Charon, Puck, Fenrir) with tone descriptions.                                                             |
-| **AC-2.2** | Voice          | Clicking "Audition" generates and plays a short audio preview clip from `/api/tts-preview`.                                                                                   |
+| **AC-2.2** | Voice          | Clicking the preview control generates and plays a short audio preview clip from `/api/articles/tts`.                                                                         |
 | **AC-3.1** | Playback       | The podcast player supports Play/Pause, Seek, Volume, 15s Skip Forward/Backward, and Sleep Timer.                                                                             |
 | **AC-3.2** | Playback       | The speed slider allows smooth adjustments from `0.5x` to `2.0x` in `0.05x` steps, alongside quick preset buttons (`0.5x`, `1.0x`, `1.25x`, `1.5x`, `1.75x`, `2.0x`).         |
 | **AC-4.1** | Playlist       | Users can create, rename, and delete custom playlists.                                                                                                                        |
@@ -214,8 +218,8 @@ The search engine features a high-performance tokenized fuzzy search implementat
 ### 7.1 Backend, Server & API Security Defects
 
 - **SSRF Defense Vulnerability Fix (DEF-1)**: Implemented strict HTTP/HTTPS protocol checks and blocked private RFC 1918/4193 IP ranges, loopback (`127.0.0.1`), and link-local addresses in `/api/articles/extract`.
-- **Model Alignment & Deprecated API Removal (DEF-2)**: Updated `@google/genai` model aliases in `server.ts` to `gemini-2.5-flash` (summarization, extraction, search grounding) and `gemini-2.5-flash-preview-tts` (audio synthesis).
-- **Server Port Isolation in Tests (DEF-3)**: Guarded `startServer()` in `server.ts` to prevent automatic port binding on port 3000 during test execution (`NODE_ENV === "test"`).
+- **Model Alignment & Deprecated API Removal (DEF-2)**: Updated `@google/genai` SDK (`^3.7.0`) and server models in `server.ts` to `gemini-4-hydrogen` (summarization, extraction, search grounding) and `gemini-3.8-flash-lite-tts` (`v1beta` `getTtsAI()` client for audio synthesis).
+- **Server Port Isolation in Tests (DEF-3)**: Guarded `startServer()` in `server.ts` to prevent automatic port binding on port 3000 during test execution (`NODE_ENV === "test"`) and exported `createApp()`.
 - **Production Secret Management (DEF-13)**: Configured mandatory `validateEnvironment()` startup check that halts server execution if `TOKEN_SECRET` is unset in production (`NODE_ENV === "production"`).
 - **Startup Environment Validation (DEF-14)**: Added startup validation for `GEMINI_API_KEY` presence and format warnings to fail fast before binding listeners.
 - **API Rate Limiting Middleware (DEF-15)**: Implemented sliding-window in-memory rate limiters (60 req/min global, 15 req/min AI routes) returning HTTP 429 when thresholds are exceeded.
@@ -252,7 +256,16 @@ The search engine features a high-performance tokenized fuzzy search implementat
 - **HTML Title & OpenGraph Metadata (DEF-19)**: Replaced generic template title in `index.html` with `"CommuteBrief — Smart Commute Audio Briefings"` and complete OpenGraph meta tags.
 - **Source Control Security (.gitignore) (DEF-20)**: Added `data/` and `*.db` to `.gitignore` to prevent secret or user database leaks in git commits.
 - **Rate Limiter Memory Sweep (DEF-21)**: Added periodic 10-minute cleanup sweep in `server.ts` to purge expired IP entries from `rateLimitStore` and prevent memory growth.
-- **Codebase Pruning & Unused Import Cleanup (DEF-25)**: Purged unused types (`SettingsKey`, `SettingsStoreShape`) and unused private method `getStore` in `src/lib/db.ts`, unused Lucide icon imports (`ArrowDown` in `HomeDashboard.tsx`, `Check` in `PlaylistPanel.tsx`, `CheckCircle2`, `Volume2`, `Sparkles` in `ProfilePanel.tsx`), and unused variable `isOnline` in `PodcastPlayer.tsx`.
+- **Codebase Pruning & Unused Import Cleanup (DEF-25)**: Purged unused types (`SettingsKey`, `SettingsStoreShape`), unused `getStore`/`promisifyRequest` helpers in `src/lib/db.ts`, unused `SyncData` import in `AppContext.tsx`, unused `.app-shell` and `.glass-panel` CSS rules in `src/index.css`, unused state variables (`volume` in `PodcastPlayer`), and unused component imports.
+- **Hardcoded Fallback Secret & Client Token Exposure Fix (DEF-26)**: Replaced the static fallback secret in `server.ts` with `crypto.randomBytes(32).toString("hex")` outside production, kept session tokens solely in client React state (removing `localStorage` persistence), and cleared legacy `user_profile` storage keys on startup.
+- **Advanced SSRF & Redirect Hardening (DEF-27)**: Added bracketed IPv6, IPv4-mapped IPv6 (`::ffff:...`), ULA/link-local/multicast IPv6, CGNAT, DNS record resolution (`dns.lookup`), manual redirect hop re-validation, and `<script>`/`<style>`/`<noscript>` HTML stripping in `/api/articles/extract`.
+- **Password Comparison Timing & Sync Atomicity (DEF-28)**: Added `crypto.timingSafeEqual` binary hash checks (`verifyPasswordHash`), 256-char password length cap, `withUsersLock` async mutex + atomic temp-file renames, directory separator confinement (`baseDir + path.sep`), and `isValidSyncPayload` validation.
+- **Server Testability, Proxy Trust & API 404 Guard (DEF-29)**: Added `app.set("trust proxy", 1)`, JSON 404 catch-all for `/api/*`, `.unref()` on the rate-limit cleanup timer, and extracted `createApp()` for SIT execution (`scripts/sit_verify.ts`).
+- **Audio MIME Type Sniffing & Player Volume Wiring (DEF-30)**: Updated `/api/articles/tts` and `ApiService.generateTTS` to propagate actual audio MIME types (`buildAudioDataUrl` sniffing WAV/MP3 headers), and wired `PodcastPlayer` volume controls directly to `AppContext` (`playbackState.volume`, `setVolume`) for both `HTMLAudioElement` and `SpeechSynthesisUtterance`.
+- **Bi-Directional Sync Conflict & Tombstone Integrity (DEF-31)**: Added `updatedAt` timestamps on mutations, immediately synchronized state refs (`articlesRef`, `playlistsRef`, `progressRef`, `preferencesRef`) prior to `scheduleSync()`, tracked tombstoned deletions (`deletedArticleIdsRef`, `deletedPlaylistIdsRef`) and `localPrefsDirtyRef`, merged playback `progress` by `lastPlayed`, and added atomic `playPlaylist()`.
+- **Non-Blocking Confirmation Modals & Zero-Alert Compliance (DEF-32)**: Replaced browser `window.confirm` and `window.alert` dialogs in `HomeDashboard.tsx`, `PlaylistPanel.tsx`, and `ProfilePanel.tsx` with accessible in-app dialogs (`role="dialog"`) and dismissible inline error banners.
+- **Full Theme Parity & Emerald Palette Standardization (DEF-33)**: Refactored `ProfilePanel.tsx` and remaining CSS variables in `src/index.css` from hardcoded dark/indigo classes to light/dark theme-aware Tailwind utilities centered on `emerald`.
+- **UI Accessibility, Gesture Isolation & Timer Cleanups (DEF-34)**: Fixed mobile mini-player overlap (`bottom-[59px]`), fixed `<textarea rows={3}>`, resolved `QueuePanel.tsx` Framer Motion vs HTML5 drag conflicts and unstable keys, added slider `aria-label`s and menu outside-click/Escape dismissal, cleaned up unmount timeouts, and sanitized external citation URLs (`isSafeHttpUrl`).
 
 ---
 
@@ -260,4 +273,5 @@ The search engine features a high-performance tokenized fuzzy search implementat
 
 1. **Type Safety**: Run `npm run lint` (`tsc --noEmit`) to confirm zero compilation or type errors.
 2. **Production Bundle**: Run `npm run build` to verify Vite and esbuild server bundler success.
-3. **Runtime Verification**: Verify that port `3000` serves the SPA and Express backend proxy cleanly.
+3. **Unit & Server SIT Suite**: Run `npm test` (`NODE_ENV=test tsx scripts/sit_verify.ts`) to verify search logic, MIME sniffing, auth/path traversal bounds, sync round-trips, SSRF protections, and AI input limits.
+4. **Runtime Verification**: Verify that port `3000` serves the SPA and Express backend proxy cleanly.

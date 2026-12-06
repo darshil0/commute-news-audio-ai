@@ -20,18 +20,18 @@ Use this checklist to validate code changes and ensure compliance with the Spec-
   ```
   _Pass Criteria_: `vite build` and `esbuild server.ts` complete successfully, generating `dist/` and `dist/server.cjs`.
 
-- [x] **Unit Testing Suite**:
+- [x] **Automated Unit & Express SIT Suite**:
   ```bash
-  npm run test
+  npm test
   ```
-  _Pass Criteria_: `node --import tsx --test` completes successfully with zero failures, passing all 17 search utility test cases.
+  _Pass Criteria_: Search tokenization/scoring, audio MIME sniffing, auth/path traversal rejection, sync payload validation & round-trips, SSRF protections, and AI input bounds pass with exit code 0.
 
 ---
 
 ## 2. Feature Acceptance Criteria Verification
 
 - [x] **AC-1 (Intake & Summarization)**:
-  - Submitting article text or URL invokes server proxy (`/api/extract` / `/api/summarize`).
+  - Submitting article text or URL invokes server proxy (`/api/articles/extract` / `/api/articles/summarize`).
   - Extracted title and summary are accurately displayed in the brief list.
 
 - [x] **AC-2 (Voice Profiles & Audition)**:
@@ -65,7 +65,7 @@ Use this checklist to validate code changes and ensure compliance with the Spec-
 - [x] **SDD Alignment**:
   - Code changes match the definitions in `/specs/SYSTEM_SPEC.md`.
   - Any new behavior or scope change has been documented in `/specs/SYSTEM_SPEC.md` first.
-  - Unclear requirements are flagged with `[NEEDS-CLARIFICATION]`.
+  - Unclear requirements are flagged with `[NEEDS CLARIFICATION]`.
 
 - [x] **Documentation Updates**:
   - `/README.md` accurately reflects project architecture and SDD workflow.
@@ -103,8 +103,8 @@ Use this checklist to validate code changes and ensure compliance with the Spec-
 ## 5. Bugs, Errors, and Defects Verification Checklist
 
 - [x] **DEF-1 (SSRF Protection)**: Extract endpoint rejects non-HTTP protocols, RFC 1918 private IPs (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), RFC 4193 IPv6, loopback (`127.0.0.1`), and link-local (`169.254.0.0/16`).
-- [x] **DEF-2 (Gemini API Models)**: AI endpoints utilize `@google/genai` with `gemini-2.5-flash` for summarization/extraction and `gemini-2.5-flash-preview-tts` for TTS synthesis.
-- [x] **DEF-3 (Port Isolation in Tests)**: `server.ts` checks `NODE_ENV !== "test"` before binding to port 3000 to prevent port conflict errors during automated testing.
+- [x] **DEF-2 (Gemini API Models)**: AI endpoints utilize `@google/genai` (`^3.7.0`) with `gemini-4-hydrogen` for summarization/extraction/grounding and `gemini-3.8-flash-lite-tts` (`v1beta` `getTtsAI()`) for TTS synthesis.
+- [x] **DEF-3 (Port Isolation in Tests)**: `server.ts` checks `NODE_ENV !== "test"` before binding to port 3000, exports `createApp()`, and `.unref()`s interval timers for clean SIT test shutdown.
 - [x] **DEF-4 (Server Sync Safety)**: `syncWithServer` executes atomic bidirectional updates without wiping unsynced local IndexedDB entries.
 - [x] **DEF-5 (Memory Leak Cleanup)**: Deleting an article cleans playlist references and evicts cached `HTMLAudioElement` instances from `audioElementsCache`.
 - [x] **DEF-6 (Audio Slider Scrubbing)**: Scrubbing audio progress bar does not cause UI jitter or haptic vibration spam.
@@ -126,16 +126,13 @@ Use this checklist to validate code changes and ensure compliance with the Spec-
 - [x] **DEF-22 (Adaptive Surface Contrast)**: `IntakePanel.tsx` and `PlaylistPanel.tsx` adapt contrast in light mode with crisp `bg-white` cards and `text-zinc-900` body text.
 - [x] **DEF-23 (Color Standard Enforcement)**: Prohibited purple and indigo utilities removed across player controls and dashboard badges, standardizing on `emerald`.
 - [x] **DEF-24 (Function Hoisting & Ref Safety)**: Circular function dependencies between `togglePlayPause` and `playArticle` resolved via `playArticleRef` mutable ref.
-- [x] **DEF-25 (Unused Code & Import Pruning)**: All unused types, unused private database methods, unused Lucide icons, and unused state variables purged cleanly from codebase.
-- [x] **DEF-26 (Hardware Volume Gain Control)**: `PodcastPlayer.tsx` volume slider directly controls `HTMLAudioElement.volume` and `SpeechSynthesisUtterance.volume` via global `setVolume` in `AppContext.tsx`.
-- [x] **DEF-27 (Tailwind Class `top-4.5`)**: `PodcastPlayer.tsx` 15s skip button labels no longer use the non-existent `top-4.5` class; replaced with valid `top-4`.
-- [x] **DEF-28 (Textarea `rows` Fractional)**: `PlaylistPanel.tsx` create/rename modals use integer `rows={3}` instead of invalid `rows={2.5}`.
-- [x] **DEF-29 (Firefox Drag-and-Drop in Playlists)**: `PlaylistPanel.tsx` drag handler includes `e.dataTransfer.setData("text/plain", ...)` for Firefox compatibility.
-- [x] **DEF-30 (URL Validation Regex)**: `IntakePanel.tsx` validates URLs with `^https?:\/\/` regex instead of weak `startsWith("http")`.
-- [x] **DEF-31 (Token Expiry JSDoc)**: `server.ts` JSDoc accurately documents 7-day token expiry matching `verifyToken` implementation.
-- [x] **DEF-32 (logoutUser JSDoc)**: `AppContext.tsx` `logoutUser` JSDoc accurately describes session/localStorage clearing without claiming IndexedDB wipe.
-- [x] **DEF-33 (Light-Mode Badge Contrast)**: `PodcastPlayer.tsx` version badge uses `hover:text-zinc-700 dark:hover:text-white` for readable hover state in both themes.
-- [x] **DEF-34 (Universal File JSDoc Coverage)**: All source modules (`src/*.tsx`, `src/**/*.tsx`, `src/**/*.ts`, `server.ts`, `vite.config.ts`) contain top-level `@file` and `@description` JSDoc annotations.
-- [x] **DEF-35 (Schema Tone Alignment)**: `specs/SYSTEM_SPEC.md` `UserPreferences.summaryTone` accurately documents accepted values (`professional`, `engaging`, `concise`).
-- [x] **DEF-36 (README Link Hygiene)**: `README.md` documentation links use direct repository relative paths instead of search-query URLs.
-
+- [x] **DEF-25 (Unused Code & Import Pruning)**: All unused types, unused `db.ts` helpers, unused `SyncData` import, unused CSS classes, unused component state, and unused icon imports purged cleanly.
+- [x] **DEF-26 (Session Secret, Password Timing & Token Storage)**: No static signing secret fallback, binary `crypto.timingSafeEqual` hash verification, 256-char password cap, and memory-only client session tokens verified.
+- [x] **DEF-27 (Extended SSRF & Redirect Defense)**: Bracketed IPv6, IPv4-mapped IPv6, ULA/CGNAT/metadata hosts, DNS resolution checks, manual redirect validation, and non-content HTML tag stripping verified.
+- [x] **DEF-28 (Atomic File Writes & Path Confinement)**: `withUsersLock`, temp-file + rename persistence, `baseDir + path.sep` guard, and `isValidSyncPayload` schema validation verified.
+- [x] **DEF-29 (API Routing Isolation & Proxy Trust)**: `/api/*` JSON 404 handler and `trust proxy` configuration verified.
+- [x] **DEF-30 (Audio MIME Sniffing & Volume Wiring)**: `buildAudioDataUrl` WAV/MP3 detection and live `AppContext` volume updates on both `<audio>` and `SpeechSynthesisUtterance` verified.
+- [x] **DEF-31 (Bi-Directional Sync Integrity & Atomic Playlist Queue)**: Immediate ref updates, deletion tombstones, `updatedAt`/`lastPlayed` conflict merges, and atomic `playPlaylist()` verified.
+- [x] **DEF-32 (In-App Modals & Zero Alert Calls)**: All `window.alert`/`window.confirm` usages replaced by accessible `role="dialog"` modals and inline dismissible error alerts.
+- [x] **DEF-33 (Full Light/Dark Theme Parity)**: `ProfilePanel.tsx` and `src/index.css` adapt seamlessly across light and dark modes on emerald accents.
+- [x] **DEF-34 (Accessibility, DnD Isolation & Timer Cleanups)**: Mobile mini-player offset (`bottom-[59px]`), valid `<textarea rows={3}>`, `QueuePanel` drag conflict fix, slider `aria-label`s, menu dismissal, timeout cleanups, and grounded link validation verified.

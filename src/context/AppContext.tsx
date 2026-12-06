@@ -3,25 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/**
- * @file src/context/AppContext.tsx
- * @description Global React context for CommuteBrief application state.
- *
- * {@link AppProvider} manages all application state including articles,
- * playlists, playback, preferences, authentication, and cross-device sync.
- * Consumers access state and actions via the {@link useApp} hook.
- *
- * ## Audio Architecture
- * - `currentAudioRef` — holds the active {@link HTMLAudioElement} for
- *   Gemini TTS or downloaded audio playback.
- * - `currentSpeechUtteranceRef` — holds the active
- *   {@link SpeechSynthesisUtterance} for browser fallback TTS.
- * - `isSpeechSynthesisActiveRef` — guards against concurrent audio sources.
- * - Hardware volume (`0.0`–`1.0`) and speed are applied directly to both
- *   audio sources whenever {@link AppContextProps.setVolume} or
- *   {@link AppContextProps.setPlaybackSpeed} is called.
- */
-
 import React, {
   createContext,
   useContext,
@@ -38,218 +19,84 @@ import {
   UserPreferences,
   PlaybackState,
   UserProfile,
-  SyncData,
 } from "../types";
 import { localDB } from "../lib/db";
-import { ApiService } from "../lib/api";
+import { ApiService, buildAudioDataUrl } from "../lib/api";
 
-/**
- * Shape of the value provided by {@link AppContext}.
- * All state is read-only; mutations are performed exclusively through the
- * action callbacks listed below.
- */
 interface AppContextProps {
-  // ---------------------------------------------------------------------------
-  // State
-  // ---------------------------------------------------------------------------
-
-  /** Reactive list of all articles stored in IndexedDB. */
   articles: Article[];
-  /** Reactive list of all playlists stored in IndexedDB. */
   playlists: Playlist[];
-  /** Reactive list of all per-article playback progress records. */
   progress: PlaybackProgress[];
-  /** Current user preferences (summary length/tone, voice, speed, theme). */
   preferences: UserPreferences;
-  /** Real-time audio playback state (current article, queue, speed, volume, sleep timer). */
   playbackState: PlaybackState;
-  /** Authenticated user profile, or `null` when logged out. */
   userProfile: UserProfile | null;
-  /** `true` when `navigator.onLine` is `true`. */
   isOnline: boolean;
-  /** `true` while the initial IndexedDB hydration is in progress. */
   isLoading: boolean;
-  /** Currently active navigation tab key (e.g. `"home"`, `"search"`). */
   activeTab: string;
-  /** Updates the active navigation tab. */
   setActiveTab: (tab: string) => void;
 
-  // ---------------------------------------------------------------------------
-  // Auth actions
-  // ---------------------------------------------------------------------------
-
-  /**
-   * Registers a new account via `POST /api/auth/register` and persists the
-   * JWT token to `localStorage`.
-   * @throws {Error} If the username is taken or validation fails.
-   */
   registerUser: (u: string, p: string) => Promise<void>;
-  /**
-   * Authenticates via `POST /api/auth/login` and persists the JWT token.
-   * @throws {Error} If credentials are invalid.
-   */
   loginUser: (u: string, p: string) => Promise<void>;
-  /** Clears the user session and JWT token from local storage. */
   logoutUser: () => Promise<void>;
 
-  // ---------------------------------------------------------------------------
-  // Article actions
-  // ---------------------------------------------------------------------------
-
-  /**
-   * Summarizes raw text via Gemini and adds the result as a new article.
-   * @param title - User-provided working title.
-   * @param text - Raw text content to summarize.
-   */
   addArticleText: (title: string, text: string) => Promise<void>;
-  /**
-   * Fetches, extracts, and summarizes a web URL via the server, then adds
-   * the result as a new article.
-   * @param url - Public HTTP/HTTPS URL to import.
-   */
   importArticleUrl: (url: string) => Promise<void>;
-  /**
-   * Saves a pre-summarized grounded search result as a new article.
-   * @param title - Article headline.
-   * @param category - Content category label.
-   * @param summary - Pre-generated summary text.
-   * @param sourceUrl - Optional source citation URL.
-   * @returns The newly created {@link Article}.
-   */
   addGroundedArticle: (
     title: string,
     category: string,
     summary: string,
     sourceUrl?: string,
   ) => Promise<Article>;
-  /** Removes an article from state, IndexedDB, and the play queue. */
   deleteArticle: (id: string) => Promise<void>;
-  /** Generates and caches TTS audio for an article to `audioStore`. */
   downloadArticleAudio: (id: string) => Promise<void>;
-  /** Toggles the `isSaved` bookmark flag on an article. */
   toggleSaveArticle: (id: string) => Promise<void>;
 
-  // ---------------------------------------------------------------------------
-  // Playlist actions
-  // ---------------------------------------------------------------------------
-
-  /** Creates a new empty playlist with the given name and optional description. */
   createPlaylist: (name: string, description?: string) => Promise<void>;
-  /** Permanently removes a playlist by ID. */
   deletePlaylist: (id: string) => Promise<void>;
-  /** Updates the name and/or description of an existing playlist. */
   updatePlaylistDetails: (
     playlistId: string,
     name: string,
     description?: string,
   ) => Promise<void>;
-  /** Appends an article to the end of a playlist's `articleIds`. */
   addArticleToPlaylist: (
     playlistId: string,
     articleId: string,
   ) => Promise<void>;
-  /** Removes an article from a playlist's `articleIds`. */
   removeArticleFromPlaylist: (
     playlistId: string,
     articleId: string,
   ) => Promise<void>;
-  /** Moves an article within a playlist from `startIndex` to `endIndex`. */
   reorderPlaylist: (
     playlistId: string,
     startIndex: number,
     endIndex: number,
   ) => Promise<void>;
 
-  // ---------------------------------------------------------------------------
-  // Playback actions
-  // ---------------------------------------------------------------------------
-
-  /**
-   * Begins playback of the specified article, generating TTS audio if needed.
-   * Falls back to browser SpeechSynthesis when TTS generation fails.
-   * @param id - ID of the article to play.
-   */
   playArticle: (id: string) => Promise<void>;
-  /** Toggles between play and pause for the current article. */
+  playPlaylist: (articleIds: readonly string[]) => Promise<void>;
   togglePlayPause: () => void;
-  /** Advances to the next article in the play queue. */
   playNextInQueue: () => void;
-  /** Returns to the previous article (restarts current if past 3 s). */
   playPrev: () => void;
-  /**
-   * Updates playback speed on the active audio element and persists the new
-   * speed to user preferences.
-   * @param speed - Speed multiplier in range `0.5`–`2.0`.
-   */
   setPlaybackSpeed: (speed: number) => void;
-  /**
-   * Starts or clears the sleep timer.
-   * @param minutes - Duration in minutes, or `null` to cancel.
-   */
-  setSleepTimer: (minutes: number | null) => void;
-  /**
-   * Seeks the active audio element to the specified position.
-   * @param seconds - Target position in seconds.
-   */
-  updatePlaybackPosition: (seconds: number) => void;
-  /**
-   * Sets the master hardware volume gain on both `HTMLAudioElement` and
-   * `SpeechSynthesisUtterance`, and persists it to `playbackState`.
-   * @param volume - Gain level in range `0.0` (muted) to `1.0` (full).
-   */
   setVolume: (volume: number) => void;
-  /** Appends an article ID to the end of the play queue. */
+  setSleepTimer: (minutes: number | null) => void;
+  updatePlaybackPosition: (seconds: number) => void;
   addToQueue: (id: string) => void;
-  /** Removes an article ID from the play queue. */
   removeFromQueue: (id: string) => void;
-  /** Empties the entire play queue. */
   clearQueue: () => void;
-  /** Moves an item within the queue from `startIndex` to `endIndex`. */
   reorderQueue: (startIndex: number, endIndex: number) => void;
-  /** Clears the `playbackError` field in `playbackState`. */
   clearPlaybackError: () => void;
 
-  // ---------------------------------------------------------------------------
-  // Settings & sync actions
-  // ---------------------------------------------------------------------------
-
-  /**
-   * Merges a partial preferences update, persists to IndexedDB, and triggers
-   * a background server sync if the user is authenticated.
-   * @param prefs - Partial {@link UserPreferences} fields to update.
-   */
   setPreferences: (prefs: Partial<UserPreferences>) => void;
-  /** Manually triggers a full data backup to `/api/sync/save`. */
   syncWithServer: () => Promise<void>;
-  /**
-   * Logs a categorized analytics event (currently `console.log`-based).
-   * @param category - High-level category (e.g. `"Playback"`).
-   * @param action - Specific action label (e.g. `"Play"`).
-   * @param label - Optional additional context.
-   */
   analyticsEvent: (category: string, action: string, label?: string) => void;
-  /**
-   * Triggers the device vibration motor with the given pattern.
-   * Silently no-ops on platforms that do not support `navigator.vibrate`.
-   * @param pattern - Single duration (ms) or array of on/off durations.
-   */
   triggerHaptic: (pattern: number | number[]) => void;
 }
 
-
 const AppContext = createContext<AppContextProps | undefined>(undefined);
 
-/**
- * Module-level cache mapping article IDs to their `HTMLAudioElement`.
- * Avoids re-creating audio elements on each playback invocation and allows
- * the same element to be reused when re-playing a cached article.
- */
 const audioElementsCache: Record<string, HTMLAudioElement> = {};
 
-/**
- * Sensible defaults applied before the user's persisted preferences are
- * loaded from IndexedDB on startup.
- */
 const DEFAULT_PREFERENCES: UserPreferences = {
   summaryLength: "medium",
   summaryTone: "engaging",
@@ -258,14 +105,6 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   theme: "dark",
 };
 
-/**
- * Root context provider for CommuteBrief.
- * Wrap the application tree with `<AppProvider>` to make all state and actions
- * available to descendant components via the {@link useApp} hook.
- *
- * On mount, `AppProvider` hydrates state from IndexedDB, restores the user
- * session from `localStorage`, and sets up online/offline event listeners.
- */
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
@@ -286,10 +125,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     isPlaying: false,
     queue: [],
     speed: 1.0,
+    volume: 1.0,
     sleepTimerDuration: null,
     sleepTimerEndTimestamp: null,
     playbackError: null,
-    volume: 1.0,
   });
 
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -297,6 +136,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const currentSpeechUtteranceRef = useRef<SpeechSynthesisUtterance | null>(
     null,
   );
+  const speechElapsedRef = useRef(0);
+  const playArticleRef = useRef<(id: string) => Promise<void>>(async () => {});
   const playNextInQueueRef = useRef<() => void>(() => {});
   const sleepTimerIdRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const audioProgressIntervalRef = useRef<ReturnType<
@@ -313,6 +154,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const isOnlineRef = useRef(isOnline);
   const syncInFlightRef = useRef(false);
   const pendingSyncRef = useRef(false);
+  const deletedArticleIdsRef = useRef<Set<string>>(new Set());
+  const deletedPlaylistIdsRef = useRef<Set<string>>(new Set());
+  const localPrefsDirtyRef = useRef(false);
   const isInitialMount = useRef(true);
   const completedTriggeredRef = useRef<Record<string, boolean>>({});
 
@@ -393,62 +237,103 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
     syncInFlightRef.current = true;
     try {
-      let mergedArticles = [...articlesRef.current];
-      let mergedPlaylists = [...playlistsRef.current];
+      const mergedArticles = [...articlesRef.current];
+      const mergedPlaylists = [...playlistsRef.current];
+      const mergedProgress = [...progressRef.current];
       let mergedPreferences = { ...preferencesRef.current };
 
       const remoteData = await ApiService.getBackupData(profile.token);
 
       if (remoteData) {
+        const getTimestamp = (item: {
+          updatedAt?: string;
+          createdAt: string;
+        }) => new Date(item.updatedAt || item.createdAt).getTime() || 0;
+
         for (const remoteArt of remoteData.articles) {
+          if (deletedArticleIdsRef.current.has(remoteArt.id)) continue;
           const index = mergedArticles.findIndex((a) => a.id === remoteArt.id);
           if (index === -1) {
-            mergedArticles.push(remoteArt);
-            await localDB.saveArticle(remoteArt);
+            const hasLocalAudio = Boolean(await localDB.getAudio(remoteArt.id));
+            const sanitizedArt = {
+              ...remoteArt,
+              isDownloaded: hasLocalAudio,
+            };
+            mergedArticles.push(sanitizedArt);
+            await localDB.saveArticle(sanitizedArt);
           } else if (
-            new Date(remoteArt.createdAt).getTime() >
-            new Date(mergedArticles[index].createdAt).getTime()
+            getTimestamp(remoteArt) > getTimestamp(mergedArticles[index])
           ) {
             mergedArticles[index] = {
               ...remoteArt,
-              isDownloaded:
-                mergedArticles[index].isDownloaded || remoteArt.isDownloaded,
+              isDownloaded: mergedArticles[index].isDownloaded,
             };
             await localDB.saveArticle(mergedArticles[index]);
           }
         }
 
         for (const remotePl of remoteData.playlists) {
+          if (deletedPlaylistIdsRef.current.has(remotePl.id)) continue;
           const index = mergedPlaylists.findIndex((p) => p.id === remotePl.id);
           if (index === -1) {
             mergedPlaylists.push(remotePl);
             await localDB.savePlaylist(remotePl);
-          } else {
+          } else if (
+            getTimestamp(remotePl) > getTimestamp(mergedPlaylists[index])
+          ) {
             mergedPlaylists[index] = remotePl;
             await localDB.savePlaylist(remotePl);
           }
         }
 
-        if (remoteData.preferences) {
+        if (Array.isArray(remoteData.progress)) {
+          for (const remoteProg of remoteData.progress) {
+            if (deletedArticleIdsRef.current.has(remoteProg.articleId)) continue;
+            const index = mergedProgress.findIndex(
+              (p) => p.articleId === remoteProg.articleId,
+            );
+            if (index === -1) {
+              mergedProgress.push(remoteProg);
+              await localDB.saveProgress(remoteProg);
+            } else if (
+              new Date(remoteProg.lastPlayed).getTime() >
+              new Date(mergedProgress[index].lastPlayed).getTime()
+            ) {
+              mergedProgress[index] = remoteProg;
+              await localDB.saveProgress(remoteProg);
+            }
+          }
+        }
+
+        if (remoteData.preferences && !localPrefsDirtyRef.current) {
           mergedPreferences = {
             ...mergedPreferences,
             ...remoteData.preferences,
           };
+          preferencesRef.current = mergedPreferences;
           setLocalPreferences(mergedPreferences);
           await localDB.savePreferences(mergedPreferences);
         }
 
+        articlesRef.current = mergedArticles;
+        playlistsRef.current = mergedPlaylists;
+        progressRef.current = mergedProgress;
         setArticles(mergedArticles);
         setPlaylists(mergedPlaylists);
+        setProgress(mergedProgress);
       }
 
       await ApiService.backupData(profile.token, {
         articles: mergedArticles,
         playlists: mergedPlaylists,
-        progress: progressRef.current,
+        progress: mergedProgress,
         preferences: mergedPreferences,
         queue: playbackStateRef.current.queue,
       });
+
+      deletedArticleIdsRef.current.clear();
+      deletedPlaylistIdsRef.current.clear();
+      localPrefsDirtyRef.current = false;
     } catch (err) {
       console.warn("Sync failed:", err);
     } finally {
@@ -484,9 +369,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         setIsLoading(true);
 
-        const savedProfileStr = localStorage.getItem("user_profile");
-        if (savedProfileStr) {
-          setUserProfile(JSON.parse(savedProfileStr));
+        // Clean up any legacy token persistence from older sessions
+        if (typeof localStorage !== "undefined") {
+          localStorage.removeItem("user_profile");
         }
 
         const savedPrefs = await localDB.getPreferences();
@@ -613,8 +498,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const registerUser = useCallback(
     async (u: string, p: string) => {
       const profile = await ApiService.register(u, p);
+      userProfileRef.current = profile;
       setUserProfile(profile);
-      localStorage.setItem("user_profile", JSON.stringify(profile));
       analyticsEvent("Auth", "Register", u);
       scheduleSync();
     },
@@ -624,8 +509,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const loginUser = useCallback(
     async (u: string, p: string) => {
       const profile = await ApiService.login(u, p);
+      userProfileRef.current = profile;
       setUserProfile(profile);
-      localStorage.setItem("user_profile", JSON.stringify(profile));
       analyticsEvent("Auth", "Login", u);
       scheduleSync();
     },
@@ -634,13 +519,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const logoutUser = useCallback(async () => {
     currentAudioRef.current?.pause();
+    currentAudioRef.current = null;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    isSpeechSynthesisActiveRef.current = false;
+    if (audioProgressIntervalRef.current) {
+      clearInterval(audioProgressIntervalRef.current);
+      audioProgressIntervalRef.current = null;
+    }
+    if (sleepTimerIdRef.current) {
+      clearInterval(sleepTimerIdRef.current);
+      sleepTimerIdRef.current = null;
+    }
+    deletedArticleIdsRef.current.clear();
+    deletedPlaylistIdsRef.current.clear();
+    localPrefsDirtyRef.current = false;
+    userProfileRef.current = null;
     setPlaybackState((prev) => ({
       ...prev,
       isPlaying: false,
       currentArticleId: null,
+      sleepTimerDuration: null,
+      sleepTimerEndTimestamp: null,
     }));
     setUserProfile(null);
-    localStorage.removeItem("user_profile");
     analyticsEvent("Auth", "Logout");
   }, [analyticsEvent]);
 
@@ -653,6 +556,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           title,
           preferencesRef.current,
         );
+        const nowIso = new Date().toISOString();
         const newArticle: Article = {
           id: `art-${crypto.randomUUID()}`,
           title: summaryResult.title || title || "Direct paste summary",
@@ -663,12 +567,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           voiceName: preferencesRef.current.voiceName,
           isDownloaded: false,
           isSaved: true,
-          createdAt: new Date().toISOString(),
+          createdAt: nowIso,
+          updatedAt: nowIso,
           playCount: 0,
         };
 
         await localDB.saveArticle(newArticle);
-        setArticles((prev) => [newArticle, ...prev]);
+        articlesRef.current = [newArticle, ...articlesRef.current];
+        setArticles(articlesRef.current);
         analyticsEvent("Article", "AddText", newArticle.title);
         scheduleSync();
       } finally {
@@ -686,9 +592,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           url,
           preferencesRef.current,
         );
+        const nowIso = new Date().toISOString();
         const newArticle: Article = {
           id: `art-${crypto.randomUUID()}`,
           title: extractResult.title || "Extracted Article",
+          author: extractResult.author,
           summary: extractResult.summary,
           url,
           category: "Imported Feed",
@@ -696,12 +604,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           voiceName: preferencesRef.current.voiceName,
           isDownloaded: false,
           isSaved: true,
-          createdAt: new Date().toISOString(),
+          createdAt: nowIso,
+          updatedAt: nowIso,
           playCount: 0,
         };
 
         await localDB.saveArticle(newArticle);
-        setArticles((prev) => [newArticle, ...prev]);
+        articlesRef.current = [newArticle, ...articlesRef.current];
+        setArticles(articlesRef.current);
         analyticsEvent("Article", "ImportURL", newArticle.title);
         scheduleSync();
       } finally {
@@ -720,6 +630,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     ): Promise<Article> => {
       setIsLoading(true);
       try {
+        const nowIso = new Date().toISOString();
         const newArticle: Article = {
           id: `art-${crypto.randomUUID()}`,
           title: title || "Grounded News Brief",
@@ -730,12 +641,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           voiceName: preferencesRef.current.voiceName,
           isDownloaded: false,
           isSaved: true,
-          createdAt: new Date().toISOString(),
+          createdAt: nowIso,
+          updatedAt: nowIso,
           playCount: 0,
         };
 
         await localDB.saveArticle(newArticle);
-        setArticles((prev) => [newArticle, ...prev]);
+        articlesRef.current = [newArticle, ...articlesRef.current];
+        setArticles(articlesRef.current);
         analyticsEvent("Article", "AddGrounded", newArticle.title);
         scheduleSync();
         return newArticle;
@@ -752,28 +665,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         audioElementsCache[id].pause();
         delete audioElementsCache[id];
       }
-      if (
-        playbackStateRef.current.currentArticleId === id &&
-        currentAudioRef.current
-      ) {
-        currentAudioRef.current.pause();
-        currentAudioRef.current = null;
+      if (playbackStateRef.current.currentArticleId === id) {
+        if (currentAudioRef.current) {
+          currentAudioRef.current.pause();
+          currentAudioRef.current = null;
+        }
+        if (typeof window !== "undefined" && "speechSynthesis" in window) {
+          window.speechSynthesis.cancel();
+        }
+        isSpeechSynthesisActiveRef.current = false;
+        if (audioProgressIntervalRef.current) {
+          clearInterval(audioProgressIntervalRef.current);
+          audioProgressIntervalRef.current = null;
+        }
       }
+      deletedArticleIdsRef.current.add(id);
       await localDB.deleteArticle(id);
-      setArticles((prev) => prev.filter((a) => a.id !== id));
-      setPlaylists((prev) =>
-        prev.map((pl) => {
-          if (pl.articleIds.includes(id)) {
-            const updated = {
-              ...pl,
-              articleIds: pl.articleIds.filter((aid) => aid !== id),
-            };
-            void localDB.savePlaylist(updated);
-            return updated;
-          }
-          return pl;
-        }),
+      await localDB.deleteProgress(id);
+
+      const nextArticles = articlesRef.current.filter((a) => a.id !== id);
+      articlesRef.current = nextArticles;
+      setArticles(nextArticles);
+
+      const nextProgress = progressRef.current.filter(
+        (p) => p.articleId !== id,
       );
+      progressRef.current = nextProgress;
+      setProgress(nextProgress);
+
+      const nextPlaylists = playlistsRef.current.map((pl) => {
+        if (pl.articleIds.includes(id)) {
+          const updated = {
+            ...pl,
+            articleIds: pl.articleIds.filter((aid) => aid !== id),
+            updatedAt: new Date().toISOString(),
+          };
+          void localDB.savePlaylist(updated);
+          return updated;
+        }
+        return pl;
+      });
+      playlistsRef.current = nextPlaylists;
+      setPlaylists(nextPlaylists);
+
       setPlaybackState((prev) => ({
         ...prev,
         queue: prev.queue.filter((qid) => qid !== id),
@@ -791,9 +725,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     async (id: string) => {
       const updatedArticle = articlesRef.current.find((a) => a.id === id);
       if (!updatedArticle) return;
-      const next = { ...updatedArticle, isSaved: !updatedArticle.isSaved };
+      const next: Article = {
+        ...updatedArticle,
+        isSaved: !updatedArticle.isSaved,
+        updatedAt: new Date().toISOString(),
+      };
       await localDB.saveArticle(next);
-      setArticles((prev) => prev.map((a) => (a.id === id ? next : a)));
+      const nextArticles = articlesRef.current.map((a) =>
+        a.id === id ? next : a,
+      );
+      articlesRef.current = nextArticles;
+      setArticles(nextArticles);
       analyticsEvent("Article", "ToggleSave", id);
       scheduleSync();
     },
@@ -807,50 +749,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
       const cached = await localDB.getAudio(id);
       if (cached) {
-        setArticles((prev) =>
-          prev.map((art) =>
-            art.id === id ? { ...art, isDownloaded: true } : art,
-          ),
+        const nextArticles = articlesRef.current.map((art) =>
+          art.id === id ? { ...art, isDownloaded: true } : art,
         );
+        articlesRef.current = nextArticles;
+        setArticles(nextArticles);
         return;
       }
 
       try {
         analyticsEvent("Audio", "DownloadStart", article.title);
-        const base64 = await ApiService.generateTTS(
+        const { audioBase64 } = await ApiService.generateTTS(
           article.summary,
           article.voiceName,
           1.0,
         );
-        await localDB.saveAudio(id, base64);
+        await localDB.saveAudio(id, audioBase64);
 
-        const updated = { ...article, isDownloaded: true };
+        const updated: Article = {
+          ...article,
+          isDownloaded: true,
+          updatedAt: new Date().toISOString(),
+        };
         await localDB.saveArticle(updated);
-        setArticles((prev) =>
-          prev.map((art) => (art.id === id ? updated : art)),
+        const nextArticles = articlesRef.current.map((art) =>
+          art.id === id ? updated : art,
         );
+        articlesRef.current = nextArticles;
+        setArticles(nextArticles);
 
         analyticsEvent("Audio", "DownloadSuccess", article.title);
         scheduleSync();
       } catch (err) {
         console.error("Audio download failed", err);
-        throw new Error("Could not download audio. Check internet connection.");
+        const message =
+          "Could not download audio. Check internet connection.";
+        setPlaybackState((prev) => ({ ...prev, playbackError: message }));
+        clearPlaybackErrorLater(message);
+        throw new Error(message);
       }
     },
-    [analyticsEvent, scheduleSync],
+    [analyticsEvent, clearPlaybackErrorLater, scheduleSync],
   );
 
   const createPlaylist = useCallback(
     async (name: string, description?: string) => {
+      const nowIso = new Date().toISOString();
       const newPlaylist: Playlist = {
         id: `play-${crypto.randomUUID()}`,
         name,
         description,
         articleIds: [],
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
+        updatedAt: nowIso,
       };
       await localDB.savePlaylist(newPlaylist);
-      setPlaylists((prev) => [...prev, newPlaylist]);
+      playlistsRef.current = [...playlistsRef.current, newPlaylist];
+      setPlaylists(playlistsRef.current);
       analyticsEvent("Playlist", "Create", name);
       scheduleSync();
     },
@@ -859,8 +814,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const deletePlaylist = useCallback(
     async (id: string) => {
+      deletedPlaylistIdsRef.current.add(id);
       await localDB.deletePlaylist(id);
-      setPlaylists((prev) => prev.filter((p) => p.id !== id));
+      const nextPlaylists = playlistsRef.current.filter((p) => p.id !== id);
+      playlistsRef.current = nextPlaylists;
+      setPlaylists(nextPlaylists);
       analyticsEvent("Playlist", "Delete", id);
       scheduleSync();
     },
@@ -871,11 +829,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     async (playlistId: string, name: string, description?: string) => {
       const playlist = playlistsRef.current.find((p) => p.id === playlistId);
       if (!playlist) return;
-      const updatedPl = { ...playlist, name, description };
+      const updatedPl: Playlist = {
+        ...playlist,
+        name,
+        description,
+        updatedAt: new Date().toISOString(),
+      };
       await localDB.savePlaylist(updatedPl);
-      setPlaylists((prev) =>
-        prev.map((p) => (p.id === playlistId ? updatedPl : p)),
+      const nextPlaylists = playlistsRef.current.map((p) =>
+        p.id === playlistId ? updatedPl : p,
       );
+      playlistsRef.current = nextPlaylists;
+      setPlaylists(nextPlaylists);
       analyticsEvent("Playlist", "UpdateDetails", playlistId);
       scheduleSync();
     },
@@ -884,57 +849,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const addArticleToPlaylist = useCallback(
     async (playlistId: string, articleId: string) => {
-      const playlist = playlists.find((pl) => pl.id === playlistId);
+      const playlist = playlistsRef.current.find((pl) => pl.id === playlistId);
       if (!playlist || playlist.articleIds.includes(articleId)) return;
-      const updatedPl = {
+      const updatedPl: Playlist = {
         ...playlist,
         articleIds: [...playlist.articleIds, articleId],
+        updatedAt: new Date().toISOString(),
       };
       await localDB.savePlaylist(updatedPl);
-      setPlaylists((prev) =>
-        prev.map((pl) => (pl.id === playlistId ? updatedPl : pl)),
+      const nextPlaylists = playlistsRef.current.map((pl) =>
+        pl.id === playlistId ? updatedPl : pl,
       );
+      playlistsRef.current = nextPlaylists;
+      setPlaylists(nextPlaylists);
       analyticsEvent("Playlist", "AddArticle", articleId);
       scheduleSync();
     },
-    [analyticsEvent, playlists, scheduleSync],
+    [analyticsEvent, scheduleSync],
   );
 
   const removeArticleFromPlaylist = useCallback(
     async (playlistId: string, articleId: string) => {
-      const playlist = playlists.find((pl) => pl.id === playlistId);
+      const playlist = playlistsRef.current.find((pl) => pl.id === playlistId);
       if (!playlist) return;
-      const updatedPl = {
+      const updatedPl: Playlist = {
         ...playlist,
         articleIds: playlist.articleIds.filter((id) => id !== articleId),
+        updatedAt: new Date().toISOString(),
       };
       await localDB.savePlaylist(updatedPl);
-      setPlaylists((prev) =>
-        prev.map((pl) => (pl.id === playlistId ? updatedPl : pl)),
+      const nextPlaylists = playlistsRef.current.map((pl) =>
+        pl.id === playlistId ? updatedPl : pl,
       );
+      playlistsRef.current = nextPlaylists;
+      setPlaylists(nextPlaylists);
       analyticsEvent("Playlist", "RemoveArticle", articleId);
       scheduleSync();
     },
-    [analyticsEvent, playlists, scheduleSync],
+    [analyticsEvent, scheduleSync],
   );
 
   const reorderPlaylist = useCallback(
     async (playlistId: string, startIndex: number, endIndex: number) => {
-      const playlist = playlists.find((p) => p.id === playlistId);
+      const playlist = playlistsRef.current.find((p) => p.id === playlistId);
       if (!playlist) return;
       const newIds = [...playlist.articleIds];
       const [removed] = newIds.splice(startIndex, 1);
       if (removed === undefined) return;
       newIds.splice(endIndex, 0, removed);
-      const updatedPl = { ...playlist, articleIds: newIds };
+      const updatedPl: Playlist = {
+        ...playlist,
+        articleIds: newIds,
+        updatedAt: new Date().toISOString(),
+      };
       await localDB.savePlaylist(updatedPl);
-      setPlaylists((prev) =>
-        prev.map((p) => (p.id === playlistId ? updatedPl : p)),
+      const nextPlaylists = playlistsRef.current.map((p) =>
+        p.id === playlistId ? updatedPl : p,
       );
+      playlistsRef.current = nextPlaylists;
+      setPlaylists(nextPlaylists);
       analyticsEvent("Playlist", "Reorder", playlistId);
       scheduleSync();
     },
-    [analyticsEvent, playlists, scheduleSync],
+    [analyticsEvent, scheduleSync],
   );
 
   const startTrackingProgress = useCallback(
@@ -993,11 +970,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(article.summary);
         utterance.rate = playbackStateRef.current.speed || 1.0;
-        utterance.volume = playbackStateRef.current.volume ?? 1.0;
+        utterance.volume = playbackStateRef.current.volume;
 
         const words = article.summary.split(/\s+/).length;
         const estimatedDuration = Math.max(15, Math.round((words / 150) * 60));
-        let elapsedSeconds = 0;
+        const existingProg = progressRef.current.find(
+          (p) => p.articleId === article.id,
+        );
+        speechElapsedRef.current =
+          existingProg && !existingProg.completed && existingProg.position > 0
+            ? Math.min(existingProg.position, estimatedDuration - 1)
+            : 0;
 
         if (audioProgressIntervalRef.current)
           clearInterval(audioProgressIntervalRef.current);
@@ -1007,8 +990,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
             window.speechSynthesis.speaking &&
             !window.speechSynthesis.paused
           ) {
-            elapsedSeconds += 1;
-            const pos = elapsedSeconds;
+            speechElapsedRef.current = Math.min(
+              estimatedDuration,
+              speechElapsedRef.current + 1,
+            );
+            const pos = speechElapsedRef.current;
             const dur = estimatedDuration;
             const completed = pos >= dur - 2;
 
@@ -1100,10 +1086,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     const audio = currentAudioRef.current;
     if (!audio) {
       if (articlesRef.current.length > 0) {
-        const id = articlesRef.current[0].id;
         const article = articlesRef.current[0];
         if (article) {
-          playArticle(id);
+          void playArticleRef.current(article.id);
         }
       }
       return;
@@ -1116,6 +1101,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       analyticsEvent("Player", "Pause");
     } else {
       audio.playbackRate = playbackStateRef.current.speed;
+      audio.volume = playbackStateRef.current.volume;
       void audio
         .play()
         .then(() => {
@@ -1176,19 +1162,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           let audioSrc: string | null = null;
 
           if (cachedBase64) {
-            audioSrc = `data:audio/mp3;base64,${cachedBase64}`;
+            audioSrc = buildAudioDataUrl(cachedBase64);
           } else {
             if (!isOnlineRef.current) {
               playWithSpeechSynthesis(article);
               return;
             }
             try {
-              const liveBase64 = await ApiService.generateTTS(
+              const { audioBase64, mimeType } = await ApiService.generateTTS(
                 article.summary,
                 article.voiceName,
                 1.0,
               );
-              audioSrc = `data:audio/mp3;base64,${liveBase64}`;
+              audioSrc = buildAudioDataUrl(audioBase64, mimeType);
             } catch {
               playWithSpeechSynthesis(article);
               return;
@@ -1202,7 +1188,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         audioObj.onended = () => playNextInQueueRef.current();
         currentAudioRef.current = audioObj;
         audioObj.playbackRate = playbackStateRef.current.speed;
-        audioObj.volume = playbackStateRef.current.volume ?? 1.0;
+        audioObj.volume = playbackStateRef.current.volume;
 
         const prog = progressRef.current.find((p) => p.articleId === id);
         if (prog && !prog.completed && prog.position > 0) {
@@ -1211,15 +1197,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
         await audioObj.play();
 
-        setArticles((prev) =>
-          prev.map((a) =>
-            a.id === id ? { ...a, playCount: a.playCount + 1 } : a,
-          ),
+        const latestArticle =
+          articlesRef.current.find((a) => a.id === id) || article;
+        const incremented: Article = {
+          ...latestArticle,
+          playCount: latestArticle.playCount + 1,
+          updatedAt: new Date().toISOString(),
+        };
+        const nextArticles = articlesRef.current.map((a) =>
+          a.id === id ? incremented : a,
         );
-        await localDB.saveArticle({
-          ...article,
-          playCount: article.playCount + 1,
-        });
+        articlesRef.current = nextArticles;
+        setArticles(nextArticles);
+        await localDB.saveArticle(incremented);
 
         startTrackingProgress(id);
       } catch {
@@ -1233,6 +1223,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       togglePlayPause,
       triggerHaptic,
     ],
+  );
+
+  playArticleRef.current = playArticle;
+
+  const playPlaylist = useCallback(
+    async (articleIds: readonly string[]) => {
+      const validIds = articleIds.filter((id) =>
+        articlesRef.current.some((a) => a.id === id),
+      );
+      if (validIds.length === 0) return;
+
+      currentAudioRef.current?.pause();
+      currentAudioRef.current = null;
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      isSpeechSynthesisActiveRef.current = false;
+
+      const nextState: PlaybackState = {
+        ...playbackStateRef.current,
+        queue: validIds,
+        currentArticleId: null,
+        isPlaying: false,
+      };
+      playbackStateRef.current = nextState;
+      setPlaybackState(nextState);
+      void localDB.saveQueue(validIds);
+      analyticsEvent("Playlist", "PlayAll", `${validIds.length} tracks`);
+      await playArticle(validIds[0]);
+    },
+    [analyticsEvent, playArticle],
   );
 
   const playNextInQueue = useCallback(() => {
@@ -1293,6 +1314,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       setPlaybackState((prev) => ({ ...prev, speed }));
       setLocalPreferences((prev) => {
         const updated = { ...prev, playbackSpeed: speed };
+        preferencesRef.current = updated;
+        localPrefsDirtyRef.current = true;
         void localDB.savePreferences(updated);
         return updated;
       });
@@ -1300,6 +1323,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       analyticsEvent("Player", "SetSpeed", `${speed}x`);
     },
     [analyticsEvent, triggerHaptic],
+  );
+
+  const setVolume = useCallback(
+    (vol: number) => {
+      const clamped = Math.max(0, Math.min(1, vol));
+      playbackStateRef.current = {
+        ...playbackStateRef.current,
+        volume: clamped,
+      };
+      setPlaybackState((prev) => ({ ...prev, volume: clamped }));
+      if (currentAudioRef.current) currentAudioRef.current.volume = clamped;
+      if (currentSpeechUtteranceRef.current) {
+        currentSpeechUtteranceRef.current.volume = clamped;
+      }
+      analyticsEvent("Player", "SetVolume", `${Math.round(clamped * 100)}%`);
+    },
+    [analyticsEvent],
   );
 
   const setSleepTimer = useCallback(
@@ -1367,6 +1407,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       if (currentAudioRef.current) {
         currentAudioRef.current.currentTime = seconds;
         triggerHaptic(15);
+      } else if (isSpeechSynthesisActiveRef.current) {
+        speechElapsedRef.current = seconds;
+        triggerHaptic(15);
       }
 
       if (!currentId) return;
@@ -1381,24 +1424,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           lastPlayed: new Date().toISOString(),
         };
         const filtered = prev.filter((p) => p.articleId !== currentId);
+        const nextProgress = [...filtered, newProg];
+        progressRef.current = nextProgress;
         void localDB.saveProgress(newProg);
-        return [...filtered, newProg];
+        return nextProgress;
       });
-    },
-    [triggerHaptic],
-  );
-
-  const setVolume = useCallback(
-    (volume: number) => {
-      const clamped = Math.max(0, Math.min(1, volume));
-      setPlaybackState((prev) => ({ ...prev, volume: clamped }));
-      if (currentAudioRef.current) {
-        currentAudioRef.current.volume = clamped;
-      }
-      if (currentSpeechUtteranceRef.current) {
-        currentSpeechUtteranceRef.current.volume = clamped;
-      }
-      triggerHaptic(10);
     },
     [triggerHaptic],
   );
@@ -1421,7 +1451,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       setPlaybackState((prev) => {
         const queue = prev.queue.filter((qid) => qid !== id);
         const isCurrentActive = prev.currentArticleId === id;
-        if (isCurrentActive) currentAudioRef.current?.pause();
+        if (isCurrentActive) {
+          currentAudioRef.current?.pause();
+          if (typeof window !== "undefined" && "speechSynthesis" in window) {
+            window.speechSynthesis.cancel();
+          }
+          isSpeechSynthesisActiveRef.current = false;
+        }
         void localDB.saveQueue(queue);
         return {
           ...prev,
@@ -1437,6 +1473,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const clearQueue = useCallback(() => {
     currentAudioRef.current?.pause();
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    isSpeechSynthesisActiveRef.current = false;
     setPlaybackState((prev) => ({
       ...prev,
       queue: [],
@@ -1469,6 +1509,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const setPreferences = useCallback(
     (newPrefs: Partial<UserPreferences>) => {
       const updated = { ...preferencesRef.current, ...newPrefs };
+      preferencesRef.current = updated;
+      localPrefsDirtyRef.current = true;
       setLocalPreferences(updated);
       void localDB.savePreferences(updated);
       analyticsEvent("Preferences", "Update", JSON.stringify(newPrefs));
@@ -1505,13 +1547,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       removeArticleFromPlaylist,
       reorderPlaylist,
       playArticle,
+      playPlaylist,
       togglePlayPause,
       playNextInQueue,
       playPrev,
       setPlaybackSpeed,
+      setVolume,
       setSleepTimer,
       updatePlaybackPosition,
-      setVolume,
       addToQueue,
       removeFromQueue,
       clearQueue,
@@ -1548,13 +1591,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       removeArticleFromPlaylist,
       reorderPlaylist,
       playArticle,
+      playPlaylist,
       togglePlayPause,
       playNextInQueue,
       playPrev,
       setPlaybackSpeed,
+      setVolume,
       setSleepTimer,
       updatePlaybackPosition,
-      setVolume,
       addToQueue,
       removeFromQueue,
       clearQueue,
@@ -1570,14 +1614,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 };
 
-/**
- * Custom hook that provides access to the {@link AppContext} value.
- *
- * Must be called from a component tree that is wrapped in {@link AppProvider}.
- * @throws {Error} If called outside of an `AppProvider` tree.
- * @returns The full {@link AppContextProps} containing application state and
- *   all action callbacks.
- */
 export const useApp = () => {
   const context = useContext(AppContext);
   if (!context) {

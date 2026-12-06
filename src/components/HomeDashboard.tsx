@@ -3,19 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/**
- * @file src/components/HomeDashboard.tsx
- * @description Main commuter briefing dashboard component for CommuteBrief.
- *
- * Displays:
- * - In-progress playback resume card ("Continue Listening").
- * - Interactive filter chips: "All", "Saved", "Downloaded", and dynamically discovered categories.
- * - Real-time tokenized search input with live debouncing and clear button.
- * - Article cards with quick playback controls, save bookmarking, playlist queuing, and download actions.
- * - Briefing deletion confirmation dialogs.
- */
-
-import React, { useState, useMemo, useCallback, useRef } from "react";
+import React, { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { useApp } from "../context/AppContext";
 import {
   Search,
@@ -64,14 +52,40 @@ export const HomeDashboard: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
+  const [confirmDeleteArticle, setConfirmDeleteArticle] =
+    useState<Article | null>(null);
 
   const [pullDistance, setPullDistance] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshSuccess, setRefreshSuccess] = useState(false);
   const touchStartYRef = useRef<number | null>(null);
   const isPullingRef = useRef(false);
+  const refreshSuccessTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const refreshFinishTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
 
   const { currentArticleId, isPlaying } = playbackState;
+
+  useEffect(() => {
+    return () => {
+      if (refreshSuccessTimeoutRef.current)
+        clearTimeout(refreshSuccessTimeoutRef.current);
+      if (refreshFinishTimeoutRef.current)
+        clearTimeout(refreshFinishTimeoutRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!confirmDeleteArticle) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setConfirmDeleteArticle(null);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [confirmDeleteArticle]);
 
   const formatSecondsLabel = (secs: number) => {
     const m = Math.floor(secs / 60);
@@ -85,11 +99,18 @@ export const HomeDashboard: React.FC = () => {
     try {
       await syncWithServer();
       setRefreshSuccess(true);
-      setTimeout(() => setRefreshSuccess(false), 2500);
+      if (refreshSuccessTimeoutRef.current)
+        clearTimeout(refreshSuccessTimeoutRef.current);
+      refreshSuccessTimeoutRef.current = setTimeout(
+        () => setRefreshSuccess(false),
+        2500,
+      );
     } catch {
       // Ignore sync failures
     } finally {
-      setTimeout(() => {
+      if (refreshFinishTimeoutRef.current)
+        clearTimeout(refreshFinishTimeoutRef.current);
+      refreshFinishTimeoutRef.current = setTimeout(() => {
         setIsRefreshing(false);
         setPullDistance(0);
       }, 500);
@@ -125,7 +146,7 @@ export const HomeDashboard: React.FC = () => {
     isPullingRef.current = false;
     touchStartYRef.current = null;
     if (pullDistance > 55 && !isRefreshing) {
-      executeRefresh();
+      void executeRefresh();
     } else {
       setPullDistance(0);
     }
@@ -189,7 +210,7 @@ export const HomeDashboard: React.FC = () => {
           opacity: pullDistance > 10 || isRefreshing ? 1 : 0,
         }}
         transition={{ type: "spring", stiffness: 300, damping: 25 }}
-        className="overflow-hidden flex items-center justify-center -mt-2"
+        className="overflow-hidden flex items-center justify-center !mt-0"
       >
         <div className="flex items-center gap-2 bg-white/90 dark:bg-zinc-900/90 border border-zinc-200 dark:border-zinc-800 shadow-md px-4 py-1.5 rounded-full text-xs font-mono font-medium text-zinc-700 dark:text-zinc-200">
           <RefreshCw
@@ -235,14 +256,14 @@ export const HomeDashboard: React.FC = () => {
         )}
       </AnimatePresence>
 
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-zinc-200 dark:border-zinc-900 pb-5">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-zinc-200 dark:border-zinc-900 pb-5 !mt-0">
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100 font-sans">
               Commuter Feed
             </h1>
             <button
-              onClick={executeRefresh}
+              onClick={() => void executeRefresh()}
               disabled={isRefreshing}
               title="Refresh feed"
               aria-label="Refresh feed"
@@ -543,7 +564,9 @@ export const HomeDashboard: React.FC = () => {
                     <button
                       type="button"
                       id={`download-feed-item-${art.id}`}
-                      onClick={() => downloadArticleAudio(art.id)}
+                      onClick={() => {
+                        void downloadArticleAudio(art.id).catch(() => {});
+                      }}
                       className="p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white rounded-lg transition-colors"
                       title="Download audio"
                       aria-label={`Download ${art.title} audio`}
@@ -574,15 +597,7 @@ export const HomeDashboard: React.FC = () => {
                     <button
                       type="button"
                       id={`delete-feed-item-${art.id}`}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            "Are you sure you want to delete this news brief?",
-                          )
-                        ) {
-                          deleteArticle(art.id);
-                        }
-                      }}
+                      onClick={() => setConfirmDeleteArticle(art)}
                       className="p-1.5 hover:bg-red-50 dark:hover:bg-red-950/20 text-zinc-400 dark:text-zinc-500 hover:text-red-600 dark:hover:text-red-400 rounded-lg transition-colors"
                       title="Delete brief"
                       aria-label={`Delete ${art.title}`}
@@ -596,6 +611,55 @@ export const HomeDashboard: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Delete Article Confirmation Dialog */}
+      <AnimatePresence>
+        {confirmDeleteArticle && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="confirm-delete-article-title"
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl w-full max-w-sm p-6 relative text-zinc-900 dark:text-white shadow-2xl space-y-4"
+            >
+              <h3
+                id="confirm-delete-article-title"
+                className="text-base font-bold text-zinc-900 dark:text-zinc-100"
+              >
+                Delete News Brief?
+              </h3>
+              <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                Are you sure you want to remove "{confirmDeleteArticle.title}"?
+                This also removes it from any playlists and offline cache.
+              </p>
+              <div className="flex gap-3 justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteArticle(null)}
+                  className="px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-400 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  id="confirm-delete-article-btn"
+                  onClick={() => {
+                    const targetId = confirmDeleteArticle.id;
+                    setConfirmDeleteArticle(null);
+                    void deleteArticle(targetId);
+                  }}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white font-semibold rounded-lg text-xs transition-colors cursor-pointer"
+                >
+                  Delete Brief
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

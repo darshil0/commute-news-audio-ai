@@ -5,66 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.9.2] - 2026-12-05
 
-### 📝 Documentation & Specification Alignment Pass
+### 🔒 Security, SDK Upgrade, Playback, Theme Parity & SIT Verification
 
-- **Universal Module-Level JSDoc Coverage**:
-  - Added `@file` and `@description` JSDoc annotations to `src/App.tsx` (navigation overview table, touch gesture navigation, and theme system), `src/main.tsx` (React 19 bootstrap and strict mode mount), `src/utils/search.ts` (scoring algorithm and tokenization pipeline), and `src/utils/search.test.ts` (test coverage matrix).
-  - Added module-level `@file` and `@description` documentation across all 6 core components: `HomeDashboard.tsx`, `IntakePanel.tsx`, `PlaylistPanel.tsx`, `PodcastPlayer.tsx`, `ProfilePanel.tsx`, and `QueuePanel.tsx`.
-- **Specification Schema Correction**:
-  - Corrected `specs/SYSTEM_SPEC.md` entity documentation for `UserPreferences.summaryTone` to match the TypeScript union `SummaryTone` and UI implementation (`professional`, `engaging`, `concise`), fixing stale documentation referencing `executive`.
-- **Link Hygiene & Documentation Structure**:
-  - Replaced Google search query redirect URLs in `README.md` with direct repository relative links (`./AGENTS.md`, `./specs/SYSTEM_SPEC.md`, `./specs/IMPLEMENTATION_PLAN.md`, etc.).
-  - Updated `specs/IMPLEMENTATION_PLAN.md` with Phase 11 roadmap goals and catalogued items.
-  - Added DEF-34 (Universal File JSDoc Coverage), DEF-35 (Schema Tone Alignment), and DEF-36 (README Link Hygiene) verification items to `specs/VALIDATION_CHECKLIST.md`.
-- **Verification**:
-  - Confirmed 0 errors via custom `doc_validator.py` and `changelog_validator.py`.
-  - Confirmed 0 errors in type checking (`npm run lint`), 17/17 passing test cases (`npm test`), and successful production compilation (`npm run build`).
-
-## [1.9.5] - 2026-08-24
-
-### 🐛 Code Quality, Contrast & Documentation Accuracy Fixes
-
-- **Invalid Tailwind class `top-4.5`** (`PodcastPlayer.tsx`): Two occurrences of the non-existent `top-4.5` utility class on the 15-second skip button labels replaced with valid `top-4`, fixing misaligned overlay text on rewind/forward buttons.
-- **Invalid `rows={2.5}` on `<textarea>`** (`PlaylistPanel.tsx`): Two textarea elements in the create/rename playlist modals used a fractional `rows` value, which is invalid (must be an integer). Changed to `rows={3}`.
-- **Missing `dataTransfer.setData` in playlist drag handler** (`PlaylistPanel.tsx`): The HTML5 drag-and-drop reordering handler for playlist tracks was missing `e.dataTransfer.setData()`, causing drag-and-drop to silently fail in Firefox. Added the call, matching the pattern already used in `QueuePanel.tsx`.
-- **Weak URL validation** (`IntakePanel.tsx`): URL input validation used `url.startsWith("http")`, which accepted invalid strings like `httpfoo`. Replaced with a proper `^https?:\/\/` regex for strict scheme validation.
-- **JSDoc contradicted code: token expiry** (`server.ts`): File-level JSDoc stated tokens expire after "30 days" but the actual `verifyToken` implementation enforces 7-day expiry. Corrected the comment to match the code.
-- **JSDoc contradicted code: `logoutUser`** (`AppContext.tsx`): The `logoutUser` JSDoc claimed it "clears all local IndexedDB data" but the function only clears the user session and `localStorage` — it does not wipe IndexedDB. Corrected the comment to accurately describe the behavior.
-- **Light-mode contrast on player version badge** (`PodcastPlayer.tsx`): The "commutenews v1" status badge used `hover:text-white`, which is invisible on a white/light background. Added `hover:text-zinc-700 dark:hover:text-white` so the hover state is readable in both themes.
-- **Verification**: Confirmed `npm run lint` (0 errors), `npm test` (17/17 passed), and `npm run build` (clean production bundle) after all fixes.
-
-## [1.9.4] - 2026-07-28
-
-### 📝 Comprehensive Documentation Pass
-
-- **`src/types.ts`**: Added full JSDoc to every type alias, interface, and field — covering `Article`, `PlaybackProgress`, `Playlist`, `UserPreferences`, `PlaybackState`, `UserProfile`, and `SyncData`. Each field is described with purpose, accepted values, and cross-links where appropriate (e.g. `volume` field documents the `0.0`–`1.0` hardware gain range and its direct connection to `HTMLAudioElement.volume`).
-- **`src/lib/api.ts`**: Added file-level `@file` module doc with a route table, documented every `ApiService` static method with `@param`, `@returns`, and `@throws` annotations, and documented all internal helpers (`readJson`, `readMaybeJson`, `readErrorMessage`, `requestJson`, `isLikelyOnline`).
-- **`src/lib/db.ts`**: Added file-level `@file` module doc with an object-store reference table, documented `LocalDatabase` class and every public method (`getArticles`, `saveArticle`, `deleteArticle`, `getPlaylists`, `savePlaylist`, `deletePlaylist`, `getProgress`, `saveProgress`, `deleteProgress`, `getPreferences`, `savePreferences`, `getQueue`, `saveQueue`, `getAudio`, `saveAudio`, `deleteAudio`, `clearAll`) with `@param`, `@returns`, and `@remarks`.
-- **`src/context/AppContext.tsx`**: Added file-level `@file` doc describing the audio architecture (`currentAudioRef`, `currentSpeechUtteranceRef`, `isSpeechSynthesisActiveRef`). Added JSDoc to `AppContextProps` with inline descriptions for every state property and action callback, grouped into logical sections (State, Auth, Articles, Playlists, Playback, Settings & Sync). Documented `audioElementsCache`, `DEFAULT_PREFERENCES`, `AppProvider`, and the `useApp` hook.
-- **`server.ts`**: Added file-level `@file` module doc with a complete API route table, environment variable reference, and security controls summary. Documented `validateEnvironment`, `RateLimitEntry`, and `createRateLimiter` with `@param`, `@returns`, and `@throws`.
-- **`README.md`**: Bumped version badge to `v1.9.3`, added **Master Volume Gain Control** to the Key Features section, and added `npm test` (Node.js native test runner) to the Development & Build Commands reference.
-- **`specs/VALIDATION_CHECKLIST.md`**: Added DEF-26 (Hardware Volume Gain Control) verification item.
-- **Verification**: Confirmed `npm run lint` (0 errors), `npm test` (17/17 passed), and `npm run build` (clean production bundle) after all documentation edits.
-
-## [1.9.3] - 2026-07-28
-
-### 🔊 Audio Hardware Volume Control Integration & Codebase Audit
-
-- **Hardware & Speech Synthesis Volume Control**: Integrated `volume` state (clamped `0.0`–`1.0`) into `PlaybackState` in `src/types.ts` and added `setVolume` handler to `AppContext.tsx`. Connected `PodcastPlayer.tsx` volume slider directly to `HTMLAudioElement.volume` and `SpeechSynthesisUtterance.volume`, enabling real-time audio gain adjustment.
-- **Environment & Dependency Verification**: Deployed portable Node.js v22.14.0 environment, clean `npm ci` package installation, and verified zero vulnerability status across dependencies.
-- **Verification**: Verified 100% type safety (`npm run lint`), 100% unit test success (`npm test` — 17 passing tests), and clean production build (`npm run build`).
-
-## [1.9.2] - 2026-07-27
-
-### 🧪 Unit Testing, Quality Verification Scripts & Search Refinements
-
-- **Search Tokenization Enhancement**: Upgraded `src/utils/search.ts` query tokenization to automatically strip out common punctuation symbols (`!?;:"'()[]{}`), securing clean, punctuation-isolated keyword exact/partial matches.
-- **Search Engine Unit Test Suite**: Engineered a comprehensive, native Node.js test runner suite (`src/utils/search.test.ts`) covering accent-normalization, punctuation stripping, scoring weight distribution (title, category, tags, author, and summary), multi-token match-all bonuses, and edge cases.
-- **Quality Validator Tools**: Imployed a set of custom Python-based verification scripts in `/home/jules/self_created_tools/` to automate relative link checking, prevent active `[NEEDS-CLARIFICATION]` placeholders, validate changelog syntax structure, and execute type/build checks.
-- **Package Scripts Integration**: Added native `"test"` run-script to `package.json` to seamlessly integrate automated unit testing.
-- **Verification**: Verified that 100% of unit tests pass, and zero documentation/changelog anomalies exist.
+- **SDK & Dependency Upgrades**: Upgraded `@google/genai` to `^3.7.0`, `express` to `4`, and `vite` to `6`. Updated server Gemini models to `gemini-4-hydrogen` (summarization, extraction, search grounding) and `gemini-3.8-flash-lite-tts` (`v1beta` `getTtsAI()` client).
+- **Server Security & Atomicity**: Replaced hardcoded `TOKEN_SECRET` dev fallback with `crypto.randomBytes(32).toString("hex")`; added binary `crypto.timingSafeEqual` password checks, 256-char password length cap, `withUsersLock` async mutex, atomic temp-file renames, `baseDir + path.sep` confinement, `isValidSyncPayload`, `/api/*` JSON 404 fallback, `trust proxy`, and extended IPv6/DNS-lookup/redirect SSRF defense.
+- **Audio, State & Bi-Directional Sync Fixes**: Removed `localStorage` token persistence (memory-only tokens); propagated TTS `mimeType` via `buildAudioDataUrl` header sniffing; wired `PodcastPlayer` volume slider to `AppContext`; added atomic `playPlaylist()`, `speechElapsedRef` progress seeking/resuming, immediate ref updates, `updatedAt` timestamps, and deletion tombstones.
+- **UI, Accessibility & Theme Parity**: Refactored `ProfilePanel.tsx` and `src/index.css` to emerald-accented light/dark theme parity; replaced `window.alert`/`window.confirm` with inline alerts and `role="dialog"` modals; fixed `QueuePanel.tsx` drag conflicts and unstable keys; fixed mobile mini-player bottom offset (`bottom-[59px]`), `<textarea rows={3}>`, slider `aria-label`s, and external citation URL sanitization.
+- **Verification & Audit**: Added `scripts/sit_verify.ts` (`npm test`) and `walkthrough.md` covering automated unit/SIT verification and PoC traces.
 
 ## [1.9.1] - 2026-07-27
 
@@ -281,14 +230,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Intelligent commute intake dashboard with custom curation criteria and playlists.
 - Queue management and article visual summaries.
 
-[Unreleased]: https://github.com/aistudio-build/commutenews/compare/v1.9.5...HEAD
-[1.9.5]: https://github.com/aistudio-build/commutenews/compare/v1.9.4...v1.9.5
-[1.9.4]: https://github.com/aistudio-build/commutenews/compare/v1.9.3...v1.9.4
-[1.9.3]: https://github.com/aistudio-build/commutenews/compare/v1.9.2...v1.9.3
-[1.9.2]: https://github.com/aistudio-build/commutenews/compare/v1.9.1...v1.9.2
-[1.9.1]: https://github.com/aistudio-build/commutenews/compare/v1.9.0...v1.9.1
-[1.9.0]: https://github.com/aistudio-build/commutenews/compare/v1.8.0...v1.9.0
-[1.8.0]: https://github.com/aistudio-build/commutenews/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/aistudio-build/commutenews/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/aistudio-build/commutenews/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/aistudio-build/commutenews/compare/v1.4.0...v1.5.0

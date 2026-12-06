@@ -40,9 +40,11 @@ import path from "path";
 import fs from "fs/promises";
 import fsSync from "fs";
 import crypto from "crypto";
+import dns from "dns/promises";
+import net from "net";
 import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
-import { GoogleGenAI, Modality } from "@google/genai";
+import { GoogleGenAI, Type } from "@google/genai";
 
 dotenv.config();
 
@@ -75,7 +77,8 @@ function validateEnvironment() {
   }
 }
 
-const TOKEN_SECRET = process.env.TOKEN_SECRET || "dev-only-change-me";
+const TOKEN_SECRET =
+  process.env.TOKEN_SECRET || crypto.randomBytes(32).toString("hex");
 
 /**
  * Per-IP request timestamp log used by the sliding-window rate limiter.
@@ -147,7 +150,7 @@ setInterval(
     }
   },
   10 * 60 * 1000,
-);
+).unref();
 
 function logStructured(
   level: "info" | "warn" | "error",
@@ -168,30 +171,138 @@ function logStructured(
 
 const USERNAME_REGEX = /^[a-z0-9_-]{3,32}$/;
 
-function isPrivateOrInternalHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().trim();
+function isPrivateOrInternalIp(ipOrHost: string): boolean {
+  const host = ipOrHost.toLowerCase().trim().replace(/^\[|\]$/g, "");
   if (
+    !host ||
     host === "localhost" ||
     host.endsWith(".local") ||
     host.endsWith(".internal") ||
     host.endsWith(".lan") ||
+    host === "metadata.google.internal" ||
+    host === "::" ||
     host === "::1" ||
     host === "0.0.0.0"
   ) {
     return true;
   }
 
+  // Handle IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
+  if (host.startsWith("::ffff:")) {
+    const mapped = host.slice(7);
+    if (net.isIPv4(mapped)) {
+      return isPrivateOrInternalIp(mapped);
+    }
+    const hexParts = mapped.split(":");
+    if (hexParts.length === 2) {
+      const hi = parseInt(hexParts[0], 16);
+      const lo = parseInt(hexParts[1], 16);
+      if (!Number.isNaN(hi) && !Number.isNaN(lo)) {
+        const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+        return isPrivateOrInternalIp(ipv4);
+      }
+    }
+    return true;
+  }
+
+  // Block IPv6 private/ULA (fc00::/7), link-local (fe80::/10), multicast (ff00::/8)
+  if (net.isIPv6(host)) {
+    const firstHex = host.split(":")[0].padStart(4, "0");
+    const firstByte = parseInt(firstHex.slice(0, 2), 16);
+    if (firstByte === 0xfc || firstByte === 0xfd) return true; // ULA
+    if (firstByte === 0xfe && (parseInt(firstHex[2], 16) & 0xc) === 0x8)
+      return true; // fe80::/10 link-local
+    if (firstByte === 0xff) return true; // multicast
+    if (host === "::" || host === "::1") return true;
+    return false;
+  }
+
   const ipMatch = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipMatch) {
     const [, a, b, c, d] = ipMatch.map(Number);
+    if (a > 255 || b > 255 || c > 255 || d > 255) return true;
     if (a === 127) return true; // 127.0.0.0/8 (loopback)
     if (a === 10) return true; // 10.0.0.0/8 (private)
     if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 (private)
     if (a === 192 && b === 168) return true; // 192.168.0.0/16 (private)
-    if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local)
+    if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local / metadata)
+    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
     if (a === 0) return true; // 0.0.0.0/8
+    if (a >= 224) return true; // multicast & reserved
   }
   return false;
+}
+
+async function assertSafePublicUrl(targetUrl: URL): Promise<void> {
+  if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") {
+    throw Object.assign(
+      new Error("Only http and https protocols are supported."),
+      { statusCode: 400 },
+    );
+  }
+
+  if (isPrivateOrInternalIp(targetUrl.hostname)) {
+    throw Object.assign(
+      new Error("Access to internal or private addresses is forbidden."),
+      { statusCode: 400 },
+    );
+  }
+
+  const cleanHost = targetUrl.hostname.replace(/^\[|\]$/g, "");
+  if (!net.isIP(cleanHost)) {
+    try {
+      const records = await dns.lookup(cleanHost, { all: true });
+      for (const rec of records) {
+        if (isPrivateOrInternalIp(rec.address)) {
+          throw Object.assign(
+            new Error("Access to internal or private addresses is forbidden."),
+            { statusCode: 400 },
+          );
+        }
+      }
+    } catch (err) {
+      if ((err as ApiError).statusCode === 400) throw err;
+      // Allow fallback to Gemini search grounding if DNS lookup fails
+    }
+  }
+}
+
+async function fetchPublicHtmlSafely(initialUrl: URL): Promise<string> {
+  let currentUrl = initialUrl;
+  const maxRedirects = 3;
+
+  for (let i = 0; i <= maxRedirects; i++) {
+    await assertSafePublicUrl(currentUrl);
+    const response = await fetch(currentUrl.href, {
+      headers: { "User-Agent": "Mozilla/5.0" },
+      redirect: "manual",
+      signal: AbortSignal.timeout(6000),
+    });
+
+    if (
+      response.status >= 300 &&
+      response.status < 400 &&
+      response.headers.get("location")
+    ) {
+      const nextHref = response.headers.get("location")!;
+      currentUrl = new URL(nextHref, currentUrl);
+      continue;
+    }
+
+    if (response.ok) {
+      return await response.text();
+    }
+    return "";
+  }
+  return "";
+}
+
+function stripNonContentHtml(rawHtml: string): string {
+  return rawHtml
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ");
 }
 
 type UserRecord = {
@@ -214,6 +325,7 @@ type AuthRequest = Request & {
 
 type ApiError = Error & {
   statusCode?: number;
+  status?: number;
 };
 
 if (!fsSync.existsSync(DATA_DIR)) {
@@ -221,7 +333,7 @@ if (!fsSync.existsSync(DATA_DIR)) {
 }
 
 let aiClient: GoogleGenAI | null = null;
-function getAI() {
+function getAI(): GoogleGenAI {
   if (!aiClient) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
@@ -237,6 +349,24 @@ function getAI() {
   return aiClient;
 }
 
+let ttsAiClient: GoogleGenAI | null = null;
+function getTtsAI(): GoogleGenAI {
+  if (!ttsAiClient) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      throw Object.assign(new Error("GEMINI_API_KEY is not configured."), {
+        statusCode: 500,
+      });
+    }
+    ttsAiClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: "v1beta",
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+    });
+  }
+  return ttsAiClient;
+}
+
 async function loadUsers(): Promise<UsersDb> {
   try {
     const raw = await fs.readFile(USERS_FILE, "utf-8");
@@ -246,8 +376,25 @@ async function loadUsers(): Promise<UsersDb> {
   }
 }
 
+let usersWriteLock: Promise<void> = Promise.resolve();
+async function withUsersLock<T>(fn: () => Promise<T>): Promise<T> {
+  const previous = usersWriteLock;
+  let release!: () => void;
+  usersWriteLock = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
 async function saveUsers(users: UsersDb) {
-  await fs.writeFile(USERS_FILE, JSON.stringify(users, null, 2), "utf-8");
+  const tmpFile = `${USERS_FILE}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  await fs.writeFile(tmpFile, JSON.stringify(users, null, 2), "utf-8");
+  await fs.rename(tmpFile, USERS_FILE);
 }
 
 function hashPassword(password: string, salt: string): string {
@@ -360,11 +507,48 @@ function authenticateToken(
   next();
 }
 
-async function startServer() {
+function verifyPasswordHash(
+  password: string,
+  salt: string,
+  storedHex: string,
+): boolean {
+  const derived = crypto.pbkdf2Sync(password, salt, 100000, 64, "sha256");
+  const stored = Buffer.from(storedHex, "hex");
+  if (derived.length !== stored.length) return false;
+  return crypto.timingSafeEqual(derived, stored);
+}
+
+function isValidSyncPayload(body: unknown): body is Record<string, unknown> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+  const obj = body as Record<string, unknown>;
+  if (!Array.isArray(obj.articles)) return false;
+  if (!Array.isArray(obj.playlists)) return false;
+  if (!Array.isArray(obj.progress)) return false;
+  if (!Array.isArray(obj.queue)) return false;
+  if (
+    !obj.preferences ||
+    typeof obj.preferences !== "object" ||
+    Array.isArray(obj.preferences)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function resolveUserSyncPath(username: string): string | null {
+  if (!USERNAME_REGEX.test(username)) return null;
+  const baseDir = path.resolve(DATA_DIR);
+  const resolved = path.resolve(baseDir, `sync_${username}.json`);
+  if (!resolved.startsWith(baseDir + path.sep)) return null;
+  return resolved;
+}
+
+export async function createApp() {
   validateEnvironment();
 
   const app = express();
   app.disable("x-powered-by");
+  app.set("trust proxy", 1);
   app.use(express.json({ limit: "10mb" }));
   app.use("/api", globalRateLimiter);
 
@@ -382,23 +566,33 @@ async function startServer() {
       }
 
       const uClean = username.trim().toLowerCase();
-      if (!USERNAME_REGEX.test(uClean) || password.length < 8) {
+      if (
+        !USERNAME_REGEX.test(uClean) ||
+        password.length < 8 ||
+        password.length > 256
+      ) {
         res.status(400).json({
           error:
-            "Username must be 3-32 alphanumeric characters, underscores, or hyphens; password at least 8 chars.",
+            "Username must be 3-32 alphanumeric characters, underscores, or hyphens; password 8-256 chars.",
         });
         return;
       }
 
-      const users = await loadUsers();
-      if (users[uClean]) {
+      const registered = await withUsersLock(async () => {
+        const users = await loadUsers();
+        if (users[uClean]) {
+          return false;
+        }
+        const salt = crypto.randomBytes(16).toString("hex");
+        users[uClean] = { passwordHash: hashPassword(password, salt), salt };
+        await saveUsers(users);
+        return true;
+      });
+
+      if (!registered) {
         res.status(409).json({ error: "Username is already registered." });
         return;
       }
-
-      const salt = crypto.randomBytes(16).toString("hex");
-      users[uClean] = { passwordHash: hashPassword(password, salt), salt };
-      await saveUsers(users);
 
       logStructured("info", `User registered successfully: ${uClean}`, {
         username: uClean,
@@ -415,7 +609,11 @@ async function startServer() {
         password?: unknown;
       };
 
-      if (typeof username !== "string" || typeof password !== "string") {
+      if (
+        typeof username !== "string" ||
+        typeof password !== "string" ||
+        password.length > 256
+      ) {
         res.status(400).json({ error: "Username and password are required." });
         return;
       }
@@ -424,7 +622,7 @@ async function startServer() {
       const users = await loadUsers();
       const user = users[uClean];
 
-      if (!user || hashPassword(password, user.salt) !== user.passwordHash) {
+      if (!user || !verifyPasswordHash(password, user.salt, user.passwordHash)) {
         logStructured(
           "warn",
           `Login failed for user '${uClean}': invalid credentials`,
@@ -448,17 +646,24 @@ async function startServer() {
     "/api/sync/save",
     authenticateToken,
     asyncHandler(async (req: AuthRequest, res) => {
-      if (!req.username || !USERNAME_REGEX.test(req.username)) {
+      if (!req.username) {
         res.status(400).json({ error: "Invalid username format." });
         return;
       }
-      const syncFile = path.join(DATA_DIR, `sync_${req.username}.json`);
-      if (!path.resolve(syncFile).startsWith(path.resolve(DATA_DIR))) {
+      const syncFile = resolveUserSyncPath(req.username);
+      if (!syncFile) {
         res.status(403).json({ error: "Forbidden file path access." });
         return;
       }
 
-      await fs.writeFile(syncFile, JSON.stringify(req.body, null, 2), "utf-8");
+      if (!isValidSyncPayload(req.body)) {
+        res.status(400).json({ error: "Invalid sync payload format." });
+        return;
+      }
+
+      const tmpFile = `${syncFile}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+      await fs.writeFile(tmpFile, JSON.stringify(req.body, null, 2), "utf-8");
+      await fs.rename(tmpFile, syncFile);
       res.json({ success: true, timestamp: Date.now() });
     }),
   );
@@ -467,12 +672,12 @@ async function startServer() {
     "/api/sync/get",
     authenticateToken,
     asyncHandler(async (req: AuthRequest, res) => {
-      if (!req.username || !USERNAME_REGEX.test(req.username)) {
+      if (!req.username) {
         res.status(400).json({ error: "Invalid username format." });
         return;
       }
-      const syncFile = path.join(DATA_DIR, `sync_${req.username}.json`);
-      if (!path.resolve(syncFile).startsWith(path.resolve(DATA_DIR))) {
+      const syncFile = resolveUserSyncPath(req.username);
+      if (!syncFile) {
         res.status(403).json({ error: "Forbidden file path access." });
         return;
       }
@@ -515,30 +720,13 @@ async function startServer() {
         return;
       }
 
-      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-        res
-          .status(400)
-          .json({ error: "Only http and https protocols are supported." });
-        return;
-      }
-
-      if (isPrivateOrInternalHost(parsedUrl.hostname)) {
-        res.status(400).json({
-          error: "Access to internal or private addresses is forbidden.",
-        });
-        return;
-      }
+      await assertSafePublicUrl(parsedUrl);
 
       let html = "";
       try {
-        const response = await fetch(parsedUrl.href, {
-          headers: { "User-Agent": "Mozilla/5.0" },
-          signal: AbortSignal.timeout(6000),
-        });
-        if (response.ok) {
-          html = await response.text();
-        }
-      } catch {
+        html = stripNonContentHtml(await fetchPublicHtmlSafely(parsedUrl));
+      } catch (err) {
+        if ((err as ApiError).statusCode === 400) throw err;
         html = "";
       }
 
@@ -564,18 +752,29 @@ Return strict JSON:
 
 HTML:
 ${html.slice(0, 50000)}`
-        : `Extract and summarize the article at ${url} in a ${lengthText} and ${toneText} style. Only extract factual content from the source article; do not invent or hallucinate unverified details.
+        : `Extract and summarize the article at ${parsedUrl.href} in a ${lengthText} and ${toneText} style. Only extract factual content from the source article; do not invent or hallucinate unverified details.
 
 Return strict JSON:
 {"title":"...","author":"...","summary":"..."}`;
 
       const ai = getAI();
       const result = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+        model: "gemini-4-hydrogen",
         contents: prompt,
         config: {
           responseMimeType: "application/json",
-          tools: html ? [] : [{ googleSearch: {} }],
+          ...(html
+            ? {
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING },
+                    author: { type: Type.STRING },
+                    summary: { type: Type.STRING },
+                  },
+                },
+              }
+            : { tools: [{ googleSearch: {} }] }),
         },
       });
 
@@ -650,9 +849,18 @@ ${text}`;
 
       const ai = getAI();
       const result = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+        model: "gemini-4-hydrogen",
         contents: prompt,
-        config: { responseMimeType: "application/json" },
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING },
+              summary: { type: Type.STRING },
+            },
+          },
+        },
       });
 
       const parsed = cleanAndParseJson<{ title?: string; summary?: string }>(
@@ -719,7 +927,7 @@ Return strict JSON:
 
       const ai = getAI();
       const result = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+        model: "gemini-4-hydrogen",
         contents: prompt,
         config: {
           responseMimeType: "application/json",
@@ -815,26 +1023,28 @@ Return strict JSON:
       const numericSpeed =
         typeof speed === "number" && Number.isFinite(speed) ? speed : 1;
 
-      const ai = getAI();
-      const result = await ai.models.generateContent({
-        model: "gemini-2.5-flash-preview-tts",
+      const ttsAi = getTtsAI();
+      const result = await ttsAi.models.generateContent({
+        model: "gemini-3.8-flash-lite-tts",
         contents: [{ role: "user", parts: [{ text: trimmedText }] }],
         config: {
-          responseModalities: [Modality.AUDIO],
+          responseModalities: ["AUDIO"],
           speechConfig: {
             voiceConfig: {
               prebuiltVoiceConfig: { voiceName: voice },
             },
           },
-          temperature: 0.2,
         },
       });
 
-      type PartWithInlineData = { inlineData?: { data?: string } };
+      type PartWithInlineData = {
+        inlineData?: { data?: string; mimeType?: string };
+      };
       const parts = (result.candidates?.[0]?.content?.parts ||
         []) as PartWithInlineData[];
-      const audioData = parts.find((part) => part.inlineData?.data)?.inlineData
-        ?.data;
+      const audioPart = parts.find((part) => part.inlineData?.data)?.inlineData;
+      const audioData = audioPart?.data;
+      const mimeType = audioPart?.mimeType || "audio/wav";
 
       if (!audioData) {
         res
@@ -843,17 +1053,21 @@ Return strict JSON:
         return;
       }
 
-      res.json({ audioBase64: audioData, speed: numericSpeed });
+      res.json({ audioBase64: audioData, mimeType, speed: numericSpeed });
     }),
   );
 
-  if (process.env.NODE_ENV !== "production") {
+  app.use("/api/*", (_req, res) => {
+    res.status(404).json({ error: "API endpoint not found." });
+  });
+
+  if (process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test") {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
     });
     app.use(vite.middlewares);
-  } else {
+  } else if (process.env.NODE_ENV === "production") {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
     app.get("*", (_req, res) => {
@@ -862,12 +1076,13 @@ Return strict JSON:
   }
 
   app.use((err: ApiError, req: Request, res: Response, _next: NextFunction) => {
+    const rawStatus = err.statusCode ?? err.status;
     const status =
-      err.statusCode &&
-      Number.isInteger(err.statusCode) &&
-      err.statusCode >= 400 &&
-      err.statusCode < 600
-        ? err.statusCode
+      rawStatus &&
+      Number.isInteger(rawStatus) &&
+      rawStatus >= 400 &&
+      rawStatus < 600
+        ? rawStatus
         : 500;
     const isOperational = status < 500;
 
@@ -890,6 +1105,11 @@ Return strict JSON:
     });
   });
 
+  return app;
+}
+
+async function startServer() {
+  const app = await createApp();
   app.listen(PORT, "0.0.0.0", () => {
     logStructured("info", `CommuteNews Server running on port ${PORT}`, {
       port: PORT,

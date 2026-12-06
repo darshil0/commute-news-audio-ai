@@ -32,6 +32,7 @@ import {
   Headphones,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
+import { Playlist } from "../types";
 import { searchAndFilterArticles } from "../utils/search";
 
 export const PlaylistPanel: React.FC = () => {
@@ -45,13 +46,14 @@ export const PlaylistPanel: React.FC = () => {
     removeArticleFromPlaylist,
     reorderPlaylist,
     playArticle,
-    addToQueue,
-    clearQueue,
+    playPlaylist,
   } = useApp();
 
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showRenameModal, setShowRenameModal] = useState(false);
+  const [confirmDeletePlaylist, setConfirmDeletePlaylist] =
+    useState<Playlist | null>(null);
   const [newPlaylistName, setNewPlaylistName] = useState("");
   const [newPlaylistDesc, setNewPlaylistDesc] = useState("");
   const [renameName, setRenameName] = useState("");
@@ -114,6 +116,7 @@ export const PlaylistPanel: React.FC = () => {
       if (e.key === "Escape") {
         setShowCreateModal(false);
         setShowRenameModal(false);
+        setConfirmDeletePlaylist(null);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -168,12 +171,17 @@ export const PlaylistPanel: React.FC = () => {
       draggedIndex === null ||
       draggedIndex === targetFilteredIndex ||
       !activePlaylistId
-    )
+    ) {
+      setDraggedIndex(null);
       return;
+    }
 
     const draggedArticle = filteredActiveArticles[draggedIndex];
     const targetArticle = filteredActiveArticles[targetFilteredIndex];
-    if (!draggedArticle || !targetArticle) return;
+    if (!draggedArticle || !targetArticle) {
+      setDraggedIndex(null);
+      return;
+    }
 
     const originalStartIndex = activePlaylistArticles.findIndex(
       (a) => a.id === draggedArticle.id,
@@ -190,9 +198,7 @@ export const PlaylistPanel: React.FC = () => {
 
   const handlePlayEntirePlaylist = () => {
     if (!activePlaylist || activePlaylist.articleIds.length === 0) return;
-    clearQueue();
-    activePlaylist.articleIds.forEach((id) => addToQueue(id));
-    playArticle(activePlaylist.articleIds[0]);
+    void playPlaylist(activePlaylist.articleIds);
   };
 
   return (
@@ -390,17 +396,7 @@ export const PlaylistPanel: React.FC = () => {
                 </button>
                 <button
                   id="delete-playlist-btn"
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        `Are you sure you want to delete "${activePlaylist.name}" playlist?`,
-                      )
-                    ) {
-                      deletePlaylist(activePlaylist.id);
-                      setActivePlaylistId(null);
-                      setSearchQuery("");
-                    }
-                  }}
+                  onClick={() => setConfirmDeletePlaylist(activePlaylist)}
                   className="p-1.5 text-zinc-400 hover:text-red-600 dark:hover:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/20 transition-all cursor-pointer"
                   title="Delete playlist"
                   aria-label="Delete playlist"
@@ -495,6 +491,7 @@ export const PlaylistPanel: React.FC = () => {
                           key={art.id}
                           draggable
                           onDragStart={(e) => handleDragStart(e, idx)}
+                          onDragEnd={() => setDraggedIndex(null)}
                           onDragOver={(e) => handleDragOver(e)}
                           onDrop={(e) => handleDrop(e, idx)}
                           className={`bg-white dark:bg-zinc-900/30 border border-zinc-200 dark:border-zinc-900 rounded-xl p-3 flex items-center justify-between transition-all shadow-sm ${draggedIndex === idx ? "opacity-40 border-dashed border-zinc-400 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800/20" : "hover:bg-zinc-50 dark:hover:bg-zinc-900/60"}`}
@@ -520,6 +517,7 @@ export const PlaylistPanel: React.FC = () => {
                               onClick={() => playArticle(art.id)}
                               className="p-1.5 bg-zinc-100 dark:bg-zinc-800 hover:bg-emerald-500 hover:text-black text-zinc-700 dark:text-zinc-300 rounded-lg transition-colors cursor-pointer"
                               title="Play now"
+                              aria-label={`Play ${art.title}`}
                             >
                               <Play className="w-3.5 h-3.5 fill-current" />
                             </button>
@@ -533,6 +531,7 @@ export const PlaylistPanel: React.FC = () => {
                               }
                               className="p-1.5 hover:bg-red-50 dark:hover:bg-red-950/20 text-zinc-400 hover:text-red-600 dark:hover:text-red-400 rounded-lg transition-colors cursor-pointer"
                               title="Remove from playlist"
+                              aria-label={`Remove ${art.title} from playlist`}
                             >
                               <X className="w-4 h-4" />
                             </button>
@@ -761,6 +760,57 @@ export const PlaylistPanel: React.FC = () => {
                   </button>
                 </div>
               </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Delete Playlist Confirmation Dialog */}
+      <AnimatePresence>
+        {confirmDeletePlaylist && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="confirm-delete-playlist-title"
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl w-full max-w-sm p-6 relative text-zinc-900 dark:text-white shadow-2xl space-y-4"
+            >
+              <h3
+                id="confirm-delete-playlist-title"
+                className="text-base font-bold text-zinc-900 dark:text-zinc-100"
+              >
+                Delete Playlist?
+              </h3>
+              <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                Are you sure you want to delete "{confirmDeletePlaylist.name}"?
+                Your individual saved briefs will remain in your feed.
+              </p>
+              <div className="flex gap-3 justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeletePlaylist(null)}
+                  className="px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-400 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  id="confirm-delete-playlist-btn"
+                  onClick={() => {
+                    const targetId = confirmDeletePlaylist.id;
+                    setConfirmDeletePlaylist(null);
+                    void deletePlaylist(targetId);
+                    setActivePlaylistId(null);
+                    setSearchQuery("");
+                  }}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white font-semibold rounded-lg text-xs transition-colors cursor-pointer"
+                >
+                  Delete Playlist
+                </button>
+              </div>
             </motion.div>
           </div>
         )}

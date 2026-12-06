@@ -33,6 +33,7 @@ interface AuthResponse {
 /** Shape of a successful summarization response from `/api/articles/*`. */
 interface SummarizeResponse {
   title: string;
+  author?: string;
   summary: string;
 }
 
@@ -63,6 +64,23 @@ export interface SearchNewsResponse {
 interface TTSResponse {
   /** Base-64 encoded MP3 audio data. */
   audioBase64: string;
+  mimeType?: string;
+}
+
+export function buildAudioDataUrl(
+  base64: string,
+  explicitMimeType?: string,
+): string {
+  if (explicitMimeType) {
+    return `data:${explicitMimeType};base64,${base64}`;
+  }
+  if (base64.startsWith("UklG")) {
+    return `data:audio/wav;base64,${base64}`;
+  }
+  if (base64.startsWith("SUQz") || base64.startsWith("//u")) {
+    return `data:audio/mpeg;base64,${base64}`;
+  }
+  return `data:audio/wav;base64,${base64}`;
 }
 
 /** Error body shape returned by Express endpoints on failure. */
@@ -389,7 +407,7 @@ export class ApiService {
     text: string,
     voiceName: string,
     speed: number,
-  ): Promise<string> {
+  ): Promise<{ audioBase64: string; mimeType: string }> {
     if (!isLikelyOnline()) {
       throw new Error(
         "Internet connection required to generate audio voiceover.",
@@ -409,6 +427,9 @@ export class ApiService {
       "TTS voice synthesis failed.",
     );
 
-    return data.audioBase64;
+    return {
+      audioBase64: data.audioBase64,
+      mimeType: data.mimeType || "audio/wav",
+    };
   }
 }

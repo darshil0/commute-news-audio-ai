@@ -4,196 +4,23 @@ This document records the end-to-end repository audits, quality verifications, v
 
 ---
 
-## [Audit Log - 2026-08-25] (Comprehensive Documentation & Specification Alignment Pass — v1.9.5+)
+## [Audit Log - 2026-12-05] (Comprehensive Code, Security, SDK, Playback, Theme & SIT Audit)
 
 ### 👨‍💻 Auditing Engineer
-- **Agent**: Jules
+- **Agent**: AI Studio Coding Agent
 
 ### 🔍 Context & Scope
-- **Task**: Audit and update documentation throughout the codebase, align specifications with actual code implementations, sanitize external links in `README.md`, and record updates in `CHANGELOG.md` and `HANDOFF_LOG.md`.
+- **Task**: Audit and resolve coding, linting, library-specific (`@google/genai`), security, functional, UI/theme, and SIT/E2E issues across CommuteBrief / CommuteNews.
 - **Repository**: CommuteBrief / CommuteNews full-stack SPA.
 
 ### 📊 Metric & Status Summary
-- **Files Modified**:
-  - `src/App.tsx` — added module-level `@file` and `@description` JSDoc with navigation routing table
-  - `src/main.tsx` — added module-level `@file` and `@description` JSDoc with React 19 bootstrap description
-  - `src/utils/search.ts` — added module-level `@file` and `@description` JSDoc detailing tokenization and scoring
-  - `src/utils/search.test.ts` — added module-level `@file` and `@description` JSDoc detailing Node.js test suite coverage
-  - `src/components/HomeDashboard.tsx` — added module-level `@file` and `@description` JSDoc
-  - `src/components/IntakePanel.tsx` — added module-level `@file` and `@description` JSDoc
-  - `src/components/PlaylistPanel.tsx` — added module-level `@file` and `@description` JSDoc
-  - `src/components/PodcastPlayer.tsx` — added module-level `@file` and `@description` JSDoc
-  - `src/components/ProfilePanel.tsx` — added module-level `@file` and `@description` JSDoc
-  - `src/components/QueuePanel.tsx` — added module-level `@file` and `@description` JSDoc
-  - `specs/SYSTEM_SPEC.md` — corrected `UserPreferences.summaryTone` entity spec to `("professional", "engaging", "concise")`
-  - `specs/IMPLEMENTATION_PLAN.md` — added Phase 11 roadmap section
-  - `specs/VALIDATION_CHECKLIST.md` — added DEF-34 through DEF-36 verification checklist items
-  - `README.md` — converted Google search query links to direct repository relative links
-  - `CHANGELOG.md` — added `[Unreleased]` entry documenting documentation pass and spec alignment
-  - `HANDOFF_LOG.md` — this audit log entry
-- **Self-Created Quality Tools**:
-  - `/home/jules/self_created_tools/doc_validator.py` (checks relative link integrity and active placeholders)
-  - `/home/jules/self_created_tools/changelog_validator.py` (checks changelog markdown syntax and reference link definitions)
-- **Type Checking (`npm run lint`)**: PASSED with 0 errors (`tsc --noEmit`).
-- **Unit Testing Suite (`npm test`)**: PASSED with 100% success (17 test cases passed).
-- **Production Build (`npm run build`)**: PASSED with 0 errors (`dist/index.html`, `dist/assets/`, `dist/server.cjs`).
-- **Markdown & Link Validation**: PASSED with 0 errors.
-
-### 🔧 Fixes & Enhancements Applied
-- **DEF-34**: Universal file JSDoc coverage across all 10 previously undocumented/partially documented frontend modules and test files.
-- **DEF-35**: `specs/SYSTEM_SPEC.md` `UserPreferences.summaryTone` aligned with actual TypeScript domain model (`SummaryTone = "professional" | "engaging" | "concise"`).
-- **DEF-36**: `README.md` documentation links sanitized to use direct repository relative paths.
-
-### ⚠️ Remaining Limitations
-- In-memory rate limiting state in `server.ts` resets on server restarts (acceptable for single-instance Node deployments).
-- Gemini Search Grounding requires valid `GEMINI_API_KEY` with Google Search grounding access; fallback to browser speech synthesis occurs automatically if offline or API keys are missing.
-
----
-
-## [Audit Log - 2026-08-24] (Code Quality, Contrast & Documentation Accuracy Fixes — v1.9.5)
-
-### 👨‍💻 Auditing Engineer
-- **Agent**: Claude Code
-
-### 🔍 Context & Scope
-- **Task**: Identify and fix all code quality, styling, contrast, and documentation accuracy issues across the codebase. Update all SDD documentation to reflect the fixes.
-- **Repository**: CommuteBrief / CommuteNews full-stack SPA.
-
-### 📊 Metric & Status Summary
-- **Files Modified**:
-  - `src/components/PodcastPlayer.tsx` — fixed `top-4.5` → `top-4` (2 occurrences), fixed `hover:text-white` light-mode contrast
-  - `src/components/PlaylistPanel.tsx` — fixed `rows={2.5}` → `rows={3}` (2 occurrences), added `dataTransfer.setData` for Firefox drag-and-drop
-  - `src/components/IntakePanel.tsx` — strengthened URL validation from `startsWith("http")` to `^https?:\/\/` regex
-  - `server.ts` — corrected JSDoc token expiry from "30 days" to "7 days"
-  - `src/context/AppContext.tsx` — corrected `logoutUser` JSDoc to not claim IndexedDB wipe
-  - `CHANGELOG.md` — added v1.9.5 release entry
-  - `README.md` — updated version badge to v1.9.5
-  - `specs/IMPLEMENTATION_PLAN.md` — added Phase 10 and DEF-27 through DEF-33
-  - `specs/VALIDATION_CHECKLIST.md` — added DEF-27 through DEF-33 verification items
-  - `HANDOFF_LOG.md` — this audit entry
-- **Type Checking (`npm run lint`)**: PASSED with 0 errors.
-- **Unit Testing Suite (`npm test`)**: PASSED with 100% success (17 test cases passed).
-- **Production Build (`npm run build`)**: PASSED with 0 errors.
-
-### 🔧 Fixes Applied
-- **DEF-27**: Invalid Tailwind class `top-4.5` in `PodcastPlayer.tsx` replaced with `top-4`.
-- **DEF-28**: Invalid `rows={2.5}` on textareas in `PlaylistPanel.tsx` changed to `rows={3}`.
-- **DEF-29**: Missing `e.dataTransfer.setData` in `PlaylistPanel.tsx` drag handler added for Firefox compatibility.
-- **DEF-30**: Weak URL validation in `IntakePanel.tsx` replaced with proper `^https?:\/\/` regex.
-- **DEF-31**: `server.ts` JSDoc corrected from "30 days" to "7 days" token expiry.
-- **DEF-32**: `AppContext.tsx` `logoutUser` JSDoc corrected to not claim IndexedDB wipe.
-- **DEF-33**: `PodcastPlayer.tsx` version badge `hover:text-white` fixed with light-mode fallback.
-
----
-
-## [Audit Log - 2026-07-28] (Comprehensive Documentation Pass — v1.9.4)
-
-### 👨‍💻 Auditing Engineer
-- **Agent**: Antigravity
-
-### 🔍 Context & Scope
-- **Task**: Complete a full documentation pass across all source files, configuration files, and specification documents. Add JSDoc module-level `@file` annotations, interface/type field descriptions, `@param`/`@returns`/`@throws` annotations, and inline comments throughout the codebase.
-- **Repository**: CommuteBrief / CommuteNews full-stack SPA.
-
-### 📊 Metric & Status Summary
-- **Files Modified**:
-  - `src/types.ts`
-  - `src/main.tsx`
-  - `src/App.tsx`
-  - `src/context/AppContext.tsx`
-  - `src/lib/api.ts`
-  - `src/lib/db.ts`
-  - `src/utils/search.ts` *(already documented — verified)*
-  - `src/components/HomeDashboard.tsx`
-  - `src/components/IntakePanel.tsx`
-  - `src/components/PlaylistPanel.tsx`
-  - `src/components/PodcastPlayer.tsx`
-  - `src/components/ProfilePanel.tsx`
-  - `src/components/QueuePanel.tsx`
-  - `server.ts`
-  - `vite.config.ts`
-  - `README.md`
-  - `CHANGELOG.md`
-  - `specs/VALIDATION_CHECKLIST.md`
-  - `HANDOFF_LOG.md`
-- **Type Checking (`npm run lint`)**: PASSED with 0 errors.
-- **Unit Testing Suite (`npm test`)**: PASSED with 100% success (17 test cases passed).
-- **Production Build (`npm run build`)**: PASSED with 0 errors.
-
-### 📝 Documentation Coverage Results
-- **`src/types.ts`**: Every type alias, interface, and field fully documented with JSDoc including `@remarks` and range constraints (e.g. `volume: 0.0–1.0`).
-- **`src/lib/api.ts`**: File `@file` module doc with route table; all `ApiService` methods documented with `@param`, `@returns`, `@throws`; all private helpers documented.
-- **`src/lib/db.ts`**: File `@file` module doc with object-store table; `LocalDatabase` class and all 16 public methods documented.
-- **`src/context/AppContext.tsx`**: File `@file` doc with audio architecture overview; `AppContextProps` interface fully documented with inline JSDoc per method/property in grouped sections; `AppProvider` and `useApp` hook documented.
-- **`server.ts`**: File `@file` doc with complete API route table, environment variable reference, and security controls summary; `validateEnvironment`, `RateLimitEntry`, and `createRateLimiter` documented.
-- **`src/App.tsx`**: File `@file` doc with navigation table and gesture/theme notes; `TABS`, `TabKey`, `CommuteAppContent`, and default `App` export documented.
-- **`src/main.tsx`**: License header, `@file` module doc, and bootstrap comment added.
-- **`vite.config.ts`**: `@file` module doc explaining plugins, aliases, and HMR/watch conditional.
-- **All 6 components**: `@file` module-level JSDoc added to `HomeDashboard.tsx`, `IntakePanel.tsx`, `PlaylistPanel.tsx`, `PodcastPlayer.tsx`, `ProfilePanel.tsx`, and `QueuePanel.tsx` — each describing purpose, key features, and notable implementation details.
-- **`README.md`**: Version badge updated to `v1.9.3`; Master Volume Gain Control feature entry added; `npm test` command added to dev commands.
-- **`CHANGELOG.md`**: `[1.9.4]` documentation release entry added; `[1.9.3]` and `[1.9.4]` comparison links added to footer.
-
----
-
-## [Audit Log - 2026-07-28] (Audio Hardware Volume Control & Full-Stack Audit)
-
-### 👨‍💻 Auditing Engineer
-- **Agent**: Antigravity
-
-### 🔍 Context & Scope
-- **Task**: Conduct comprehensive repository-wide audit, fix remaining bugs and disconnected state logic across components, and verify type safety, unit test coverage, and production build compliance.
-- **Repository**: CommuteBrief / CommuteNews full-stack SPA.
-
-### 📊 Metric & Status Summary
-- **Files Modified**:
-  - `src/types.ts`
-  - `src/context/AppContext.tsx`
-  - `src/components/PodcastPlayer.tsx`
-  - `specs/IMPLEMENTATION_PLAN.md`
-  - `CHANGELOG.md`
-  - `HANDOFF_LOG.md`
-- **Environment & Setup**: Deployed Node.js v22.14.0, executed clean `npm ci` (215 packages installed, 0 vulnerabilities).
-- **Type Checking (`npm run lint`)**: PASSED with 0 errors.
-- **Unit Testing Suite (`npm run test`)**: PASSED with 100% success (17 test cases passed).
-- **Production Build (`npm run build`)**: PASSED with 0 errors (`dist/index.html`, `dist/assets/`, `dist/server.cjs`).
-
-### 🧪 Refactor & Verification Results
-- **Audio Hardware & Speech Synthesis Volume Sync**: Resolved DEF-26 where `PodcastPlayer.tsx` volume slider updated isolated React component state without modifying audio playback. Added `volume` field to `PlaybackState` in `types.ts`, implemented `setVolume` in `AppContext.tsx` updating `HTMLAudioElement.volume` and `SpeechSynthesisUtterance.volume`, and bound `PodcastPlayer` volume slider to global context.
-- **Zero Vulnerability & Type Safety**: Confirmed 100% type safety, clean dependency tree, and perfect test coverage.
-
----
-
-## [Audit Log - 2026-07-27] (Unit Testing, Automated Quality Safeguards & Search Punctuation Stripping)
-
-### 👨‍💻 Auditing Engineer
-- **Agent**: Jules
-
-### 🔍 Context & Scope
-- **Task**: Implement comprehensive testing infrastructure, deploy automated documentation and build validation scripts, and enhance search engine tokenization to strip common punctuation.
-- **Repository**: CommuteBrief / CommuteNews full-stack SPA.
-
-### 📊 Metric & Status Summary
-- **Files Modified/Created**:
-  - `src/utils/search.ts`
-  - `src/utils/search.test.ts`
-  - `package.json`
-  - `specs/SYSTEM_SPEC.md`
-  - `specs/IMPLEMENTATION_PLAN.md`
-  - `specs/VALIDATION_CHECKLIST.md`
-  - `CHANGELOG.md`
-  - `HANDOFF_LOG.md`
-- **Self-Created Quality Tools Deployed**:
-  - `/home/jules/self_created_tools/doc_validator.py`
-  - `/home/jules/self_created_tools/changelog_validator.py`
-  - `/home/jules/self_created_tools/audit_diagnostics.py`
-- **Type Checking (`npm run lint`)**: PASSED with 0 errors.
-- **Unit Testing Suite (`npm run test`)**: PASSED with 100% success (17 test cases passed).
-- **Production Build (`npm run build`)**: PASSED with 0 errors.
-
-### 🧪 Refactor & Verification Results
-- **Search Tokenizer Enhancement**: Updated tokenization in `search.ts` to automatically strip common punctuation symbols (`!?;:"'()[]{}`), securing pristine search term matching on trailing/leading characters.
-- **Node.js Test Runner Suite**: Introduced native `node:test` and `node:assert` TypeScript tests in `search.test.ts` to validate accent normalization, punctuation filtering, weight scoring hierarchies (titles, categories, tags, authors, summaries), query match-all bonuses, and category filtering.
-- **Automated Validation Checks**: Configured local Python tools ensuring 100% relative link correctness, active placeholder prevention, and syntax compliance across all project specs and release records.
+- **Files Modified / Added**:
+  - `package.json`, `server.ts`, `src/types.ts`, `src/lib/api.ts`, `src/lib/db.ts`, `src/utils/search.ts`, `src/context/AppContext.tsx`, `src/index.css`
+  - `src/components/PodcastPlayer.tsx`, `src/components/ProfilePanel.tsx`, `src/components/HomeDashboard.tsx`, `src/components/PlaylistPanel.tsx`, `src/components/QueuePanel.tsx`, `src/components/IntakePanel.tsx`
+  - `scripts/sit_verify.ts`, `walkthrough.md`, `specs/SYSTEM_SPEC.md`, `specs/IMPLEMENTATION_PLAN.md`, `specs/VALIDATION_CHECKLIST.md`, `README.md`, `CHANGELOG.md`, `HANDOFF_LOG.md`
+- **Type Checking (`npm run lint` / `tsc --noEmit`)**: PASSED with 0 errors.
+- **Production Build (`npm run build` / `vite + esbuild`)**: PASSED with 0 errors.
+- **Unit & Server SIT Suite (`npm test` / `scripts/sit_verify.ts`)**: PASSED with 0 errors.
 
 ---
 

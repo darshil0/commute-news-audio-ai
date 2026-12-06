@@ -3,23 +3,30 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/**
- * @file src/components/IntakePanel.tsx
- * @description Article and audio briefing intake panel for CommuteBrief.
- *
- * Supports three primary modes:
- * 1. Web URL extraction (`/api/articles/extract`) — SSRF-safe URL content fetch and Gemini summarization.
- * 2. Custom text summarization (`/api/articles/summarize`) — Summarize raw text or notes into TTS audio briefings.
- * 3. Gemini Search Grounding (`/api/articles/search-news`) — Live real-time topic searches with citations and web sources.
- *
- * Also provides audio summary customization options (summary length, tone, and voice profile selection).
- */
-
 import React, { useState } from "react";
 import { useApp } from "../context/AppContext";
-import { Globe, FileText, Sparkles, CircleAlert as AlertCircle, Search, ExternalLink, Play, Radio, CircleCheck as CheckCircle2 } from "lucide-react";
+import {
+  Globe,
+  FileText,
+  Sparkles,
+  AlertCircle,
+  Search,
+  ExternalLink,
+  Play,
+  Radio,
+  CheckCircle2,
+} from "lucide-react";
 import { ApiService, SearchNewsResponse } from "../lib/api";
 import { SummaryLength, SummaryTone, VoiceName } from "../types";
+
+function isSafeHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 export const IntakePanel: React.FC = () => {
   const {
@@ -59,12 +66,13 @@ export const IntakePanel: React.FC = () => {
 
     try {
       if (mode === "url") {
-        if (!url || !(/^https?:\/\//i.test(url))) {
+        const trimmedUrl = url.trim();
+        if (!trimmedUrl || !isSafeHttpUrl(trimmedUrl)) {
           throw new Error(
             "Please enter a valid URL starting with http:// or https://",
           );
         }
-        await importArticleUrl(url);
+        await importArticleUrl(trimmedUrl);
         setSuccessMsg("URL fetched, summarized, and voiceover script created!");
         setUrl("");
       } else if (mode === "text") {
@@ -445,14 +453,14 @@ export const IntakePanel: React.FC = () => {
         <button
           id="intake-submit-btn"
           type="submit"
-          className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-800 disabled:text-zinc-500 text-black font-semibold rounded-lg shadow-lg flex items-center justify-center gap-2 cursor-pointer transition-all transform active:scale-[0.99]"
+          className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-200 dark:disabled:bg-zinc-800 disabled:text-zinc-400 dark:disabled:text-zinc-500 text-black font-semibold rounded-lg shadow-lg flex items-center justify-center gap-2 cursor-pointer transition-all transform active:scale-[0.99]"
           disabled={
             localLoading ||
             (mode === "url"
-              ? !url
+              ? !url.trim()
               : mode === "text"
-                ? !pastedText
-                : !searchQuery)
+                ? !pastedText.trim()
+                : !searchQuery.trim())
           }
         >
           {localLoading ? (
@@ -539,18 +547,27 @@ export const IntakePanel: React.FC = () => {
                 </span>
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {searchResult.sources.map((src, idx) => (
-                  <a
-                    key={idx}
-                    href={src.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center justify-between gap-2 p-2 bg-zinc-100 dark:bg-zinc-800/50 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-xs text-zinc-700 dark:text-zinc-300 hover:text-emerald-600 dark:hover:text-emerald-400 rounded border border-zinc-200 dark:border-zinc-700/40 transition-all truncate"
-                  >
-                    <span className="truncate">{src.title}</span>
-                    <ExternalLink className="w-3 h-3 flex-shrink-0 text-zinc-400 dark:text-zinc-500" />
-                  </a>
-                ))}
+                {searchResult.sources.map((src, idx) =>
+                  isSafeHttpUrl(src.url) ? (
+                    <a
+                      key={idx}
+                      href={src.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-between gap-2 p-2 bg-zinc-100 dark:bg-zinc-800/50 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-xs text-zinc-700 dark:text-zinc-300 hover:text-emerald-600 dark:hover:text-emerald-400 rounded border border-zinc-200 dark:border-zinc-700/40 transition-all truncate"
+                    >
+                      <span className="truncate">{src.title}</span>
+                      <ExternalLink className="w-3 h-3 flex-shrink-0 text-zinc-400 dark:text-zinc-500" />
+                    </a>
+                  ) : (
+                    <span
+                      key={idx}
+                      className="flex items-center justify-between gap-2 p-2 bg-zinc-100 dark:bg-zinc-800/50 text-xs text-zinc-600 dark:text-zinc-400 rounded border border-zinc-200 dark:border-zinc-700/40 truncate"
+                    >
+                      <span className="truncate">{src.title}</span>
+                    </span>
+                  ),
+                )}
               </div>
             </div>
           ) : (
