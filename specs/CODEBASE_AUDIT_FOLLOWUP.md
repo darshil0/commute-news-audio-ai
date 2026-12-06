@@ -1,22 +1,23 @@
-# Codebase audit follow-up
+# Codebase Audit Follow-Up
 
-## Scope and status
+## Scope and Status
 
-This audit follows the supplied repository snapshot at commit `392e6cfc5375ba60646d204a4432fa15e091dcd2`. It records specific findings confirmed during inspection and distinguishes changes made in this branch from issues that still require implementation and verification. It is not a claim that every possible defect in the repository has been found.
+This document originally tracked follow-up items from the snapshot at commit `392e6cfc5375ba60646d204a4432fa15e091dcd2`. All listed items have now been implemented and verified in release `v1.9.4` (tracked under `DEF-26` through `DEF-38` in `specs/SYSTEM_SPEC.md`, `specs/IMPLEMENTATION_PLAN.md`, and `specs/VALIDATION_CHECKLIST.md`).
 
-## Change made in this branch
+## Summary of Completed Changes
 
-- `src/utils/search.test.ts`: removed an explicit `any` cast from the invalid-input test, replacing it with an `unknown`-mediated type assertion. The mock article factory now uses deterministic sequential IDs when fixtures do not supply IDs, making test output reproducible.
+- **Search Unit Tests & Tokenization (`src/utils/search.ts`, `src/utils/search.test.ts`)**:
+  - Updated `tokenize()` to strip leading/trailing punctuation (`!?;:"'()[]{}`), matching `src/utils/search.test.ts` expectations cleanly.
+  - Added `src/utils/search.test.ts` (17 tests) directly to `npm test`.
+- **URL Extraction DNS Pinning & Redirect Safety (`server.ts`)**:
+  - Replaced `assertSafePublicUrl` + `fetch()` with `resolveSafePublicIp` (failing closed with HTTP `400` on DNS lookup errors or non-public IPv4/IPv6 ranges) paired with `requestWithPinnedIp` (custom Node `http`/`https` lookup callback pinning the verified IP address while preserving SNI/TLS validation, manual redirect hop checks up to 3 hops, and a 2 MB response size cap).
+- **Sync Validation, Concurrency Locking & Persistent Tombstones (`server.ts`, `src/types.ts`, `src/lib/api.ts`, `src/lib/db.ts`, `src/context/AppContext.tsx`)**:
+  - Added per-user async write serialization (`withUserSyncLock`) around `data/sync_<username>.json` writes and strengthened `isValidSyncPayload` item-level validation on `/api/sync/save`.
+  - Added runtime schema checks in `ApiService.getBackupData()` and restricted `buildAudioDataUrl()` explicit overrides to `audio/*` MIME types.
+  - Added IndexedDB-backed deletion tombstones (`deletedArticles`, `deletedPlaylists` with 30-day / 500-item retention) alongside timestamped `updatedAt`/`lastPlayed` last-write-wins merges and multi-account IndexedDB isolation on sign-in switches.
 
-## Findings requiring follow-up
+## Verification Results (v1.9.4)
 
-- **SSRF and DNS resolution:** `server.ts` validates URL hostnames against literals and local suffixes before calling `fetch`, but the inspected code does not resolve hostnames and verify their resulting IP addresses. Public-looking hostnames resolving to private or link-local addresses therefore need a defense-in-depth review. Redirect handling should also be checked so a redirect cannot bypass the destination checks.
-- **Sync response validation and conflict handling:** `src/lib/api.ts` casts the JSON sync response to `SyncData` without runtime schema validation. `src/context/AppContext.tsx` then consumes its arrays. The merge logic also replaces existing playlists with remote versions unconditionally, while article merging compares `createdAt`; this is not a complete last-write-wins policy for edits or deletions. Define a version/timestamp and deletion/tombstone policy before changing sync semantics.
-- **Verification:** Repository tools available in this task can read and write GitHub files but cannot run the package scripts. `npm run lint`, `npm test`, and `npm run build` have not been run for this branch. The documentation and validation checklist must not claim these checks passed until they are executed in a suitable environment.
-
-## Next validation steps
-
-1. Run `npm ci`, `npm run lint`, `npm test`, and `npm run build` on this branch.
-2. Add server tests for URL parsing, hostname resolution, redirects, IPv4/IPv6 special-use ranges, and DNS lookup failures before changing extraction behavior.
-3. Add runtime schema validation for sync payloads and tests for malformed payloads, local/remote edits, and deletion propagation.
-4. Update the system specification and acceptance checklist alongside any resulting behavior changes.
+- **`npm test`**: Passed (`src/utils/search.test.ts` 17/17 tests + `scripts/sit_verify.ts` unit and Express SIT tests, including malformed sync item rejection, MIME allowlist checks, and unresolvable/private URL blocking).
+- **`npm run lint` (`tsc --noEmit`)**: Passed with 0 errors.
+- **`npm run build` (`tsc --noEmit && vite build && esbuild server.ts ...`)**: Passed with 0 errors.

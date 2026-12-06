@@ -34,9 +34,14 @@ CommuteBrief is a full-stack web application designed to optimize daily commutes
 - **5 Distinct Voice Profiles**: Tailored styles including Zephyr (Calm Narrator), Kore (Energetic Host), Charon (Mellow Storyteller), Puck (Crisp Newsreader), and Fenrir (Bold Anchor).
 - **Live Audition Preview**: Audition and test each voice profile directly in the settings panel before generating briefs.
 
-### 📴 Offline Persistence & Haptic Feedback
+### ⌨️ Desktop Keyboard Shortcuts
 
-- **IndexedDB Local Engine**: Save articles, playlists, and listening history locally for offline playback.
+- **Fast Playback & Navigation**: Use `Space` to play/pause, `N` / `P` for next and previous tracks, `J` / `K` to cycle tabs, and `?` to open the Shortcuts Guide (`Escape` dismisses).
+- **Smart Focus Guards**: Shortcuts automatically yield while typing in forms, adjusting interactive buttons/sliders, holding modifier keys, or when dialogs are open.
+
+### 📴 Offline Persistence, Sync & Haptic Feedback
+
+- **IndexedDB Local Engine**: Save articles, playlists, deletion tombstones, and listening history locally with account-isolated storage across sign-ins.
 - **Tactile Haptics**: Snappy vibration feedback on tap, skip, and playback completion.
 
 ---
@@ -44,9 +49,9 @@ CommuteBrief is a full-stack web application designed to optimize daily commutes
 ## 🛠️ Tech Stack & Architecture
 
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Framer Motion (`motion/react`), Lucide Icons.
-- **Backend**: Express server running on Node.js on port `3000` (`server.ts`), handling Gemini AI summarization, search grounding, Text-to-Speech proxying, session token authentication (`/api/auth`), and cross-device sync (`/api/sync`).
+- **Backend**: Express server running on Node.js on port `3000` (`server.ts`), handling Gemini AI summarization, search grounding, Text-to-Speech proxying, session token authentication (`/api/auth`), and lock-serialized cross-device sync (`/api/sync`).
 - **AI Engine**: `@google/genai` TypeScript SDK (`^3.7.0`) utilizing `gemini-4-hydrogen` with Google Search Grounding tools and `gemini-3.8-flash-lite-tts` (`v1beta` client) for TTS generation.
-- **Persistence & Sync**: Local IndexedDB persistence engine (`src/lib/db.ts`) with Express authenticated REST endpoints (`/api/sync/save`, `/api/sync/get`) for cross-device backup and synchronization.
+- **Persistence & Sync**: Local IndexedDB persistence engine (`src/lib/db.ts`) with persistent deletion tombstones, account-owner isolation, and authenticated REST endpoints (`/api/sync/save`, `/api/sync/get`) validated on both client and server.
 
 ---
 
@@ -72,11 +77,13 @@ This repository follows **Spec-Driven Development (SDD)** principles where specs
 | :--------------------------------------------------------------------- | :------------------------------------------ | :---------------------------------------------------------------------------------------------- |
 | **[`AGENTS.md`](./AGENTS.md)**                                         | Spec-Driven Development rules & constraints | SDD lifecycle, ambiguity protocols (`[NEEDS CLARIFICATION]`), system rules                      |
 | **[`specs/SYSTEM_SPEC.md`](./specs/SYSTEM_SPEC.md)**                   | Master System Specification                 | System scope, Express sync schema, auth security, user stories, acceptance criteria             |
-| **[`specs/IMPLEMENTATION_PLAN.md`](./specs/IMPLEMENTATION_PLAN.md)**   | Architecture Mapping & Roadmap              | Component mapping, completed roadmap phases (1–8), defect tracking catalog                      |
-| **[`specs/VALIDATION_CHECKLIST.md`](./specs/VALIDATION_CHECKLIST.md)** | Verification & QA Protocol                  | Type safety, production build validation, feature AC checks, defect verifications               |
-| **[`CHANGELOG.md`](./CHANGELOG.md)**                                   | Release & Version History                   | Version release notes following standard [Keep a Changelog](https://keepachangelog.com/) format |
-| **[`HANDOFF_LOG.md`](./HANDOFF_LOG.md)**                               | Agent Handoff & Audit Logs                  | Engineering audits, visual layout verifications, and context handoff logs                       |
-| **[`LICENSE`](./LICENSE)**                                             | Open-source MIT License                     | Project license terms and permissions                                                           |
+| **[`specs/IMPLEMENTATION_PLAN.md`](./specs/IMPLEMENTATION_PLAN.md)** | Architecture Mapping & Roadmap | Component mapping, completed roadmap phases (1–11), defect tracking catalog |
+| **[`specs/VALIDATION_CHECKLIST.md`](./specs/VALIDATION_CHECKLIST.md)** | Verification & QA Protocol | Type safety, production build validation, feature AC checks, defect verifications |
+| **[`specs/CODEBASE_AUDIT_FOLLOWUP.md`](./specs/CODEBASE_AUDIT_FOLLOWUP.md)** | Audit Follow-Up Resolution Log | Audit remediation status and verification record |
+| **[`walkthrough.md`](./walkthrough.md)** | Safeguards & Verification Walkthrough | End-to-end verification traces for URL extraction, sync locking, and session auth |
+| **[`CHANGELOG.md`](./CHANGELOG.md)** | Release & Version History | Version release notes following standard [Keep a Changelog](https://keepachangelog.com/) format |
+| **[`HANDOFF_LOG.md`](./HANDOFF_LOG.md)** | Agent Handoff & Audit Logs | Engineering audits, visual layout verifications, and context handoff logs |
+| **[`LICENSE`](./LICENSE)** | Open-source MIT License | Project license terms and permissions |
 
 ---
 
@@ -84,10 +91,10 @@ This repository follows **Spec-Driven Development (SDD)** principles where specs
 
 CommuteBrief adheres to strict **Spec-Driven Development (SDD)** principles. Maintenance and quality assurance protocols ensure high code quality, security, and stability:
 
-- **System Specification**: Functional requirements, user stories, API endpoints (`/api/sync/*`, `/api/auth/*`, `/api/articles/*`), and data models (`Article`, `Playlist`, `UserPreferences`) are defined in [`specs/SYSTEM_SPEC.md`](./specs/SYSTEM_SPEC.md).
-- **Type Safety & Build Verification**: All contributions must pass continuous type checking (`npm run lint` / `tsc --noEmit`), SIT tests (`npm test`), and production bundling (`npm run build`).
-- **Security & Input Boundaries**: Server endpoints enforce DNS-resolved & redirect-safe SSRF IP range blocking on article extraction, username allowlist regex validation (`/^[a-z0-9_-]{3,32}$/`), and HMAC-signed session token signature checks.
-- **Defect & Regression Prevention**: Ongoing maintenance items, including state sync reconciliation, memory leak cleanup in audio element caches, and speech synthesis fallbacks, are continuously verified against [`specs/VALIDATION_CHECKLIST.md`](./specs/VALIDATION_CHECKLIST.md) and tracked in [`specs/IMPLEMENTATION_PLAN.md`](./specs/IMPLEMENTATION_PLAN.md).
+- **System Specification**: Functional requirements, user stories, API endpoints (`/api/sync/*`, `/api/auth/*`, `/api/articles/*`), and data models (`Article`, `Playlist`, `PlaybackProgress`, `TombstoneRecord`, `UserPreferences`, `SyncData`) are defined in [`specs/SYSTEM_SPEC.md`](./specs/SYSTEM_SPEC.md).
+- **Type Safety & Test Verification**: All contributions must pass continuous type checking (`npm run lint` / `tsc --noEmit`), unit + Express SIT verification (`npm test` covering `src/utils/search.test.ts` and `scripts/sit_verify.ts`), and production bundling (`npm run build`).
+- **Safety & Input Boundaries**: Article URL extraction fails closed on unresolvable DNS lookups, pins validated public IP connections, and re-checks redirects; sync endpoints enforce username allowlists (`/^[a-z0-9_-]{3,32}$/`), HMAC-signed session tokens, per-user sync write locks, and client/server schema checks.
+- **Defect & Regression Prevention**: Ongoing maintenance items, including persistent tombstone reconciliation, account store isolation, audio cache cleanup, and speech synthesis seeking/speed updates, are verified against [`specs/VALIDATION_CHECKLIST.md`](./specs/VALIDATION_CHECKLIST.md) and tracked in [`specs/IMPLEMENTATION_PLAN.md`](./specs/IMPLEMENTATION_PLAN.md).
 
 ---
 

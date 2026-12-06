@@ -74,6 +74,21 @@ Data is stored server-side under `data/sync_{username}.json` and communicated vi
   - `createdAt` (`string`, required): ISO creation timestamp.
   - `updatedAt` (`string`, optional): ISO last-updated timestamp used for bi-directional sync reconciliation.
 
+#### Entity: `PlaybackProgress`
+
+- **Properties**:
+  - `articleId` (`string`, required): Identifier of the associated `Article`.
+  - `position` (`number`, required): Playback position in seconds.
+  - `duration` (`number`, required): Total audio duration in seconds.
+  - `completed` (`boolean`, required): Completion flag.
+  - `lastPlayed` (`string`, required): ISO timestamp used for last-write-wins progress merging.
+
+#### Entity: `TombstoneRecord`
+
+- **Properties**:
+  - `id` (`string`, required): Identifier of the deleted `Article` or `Playlist`.
+  - `deletedAt` (`string`, required): ISO deletion timestamp (retained up to 30 days / max 500 entries).
+
 #### Entity: `UserPreferences` (`UserSettings`)
 
 - **Properties**:
@@ -83,6 +98,10 @@ Data is stored server-side under `data/sync_{username}.json` and communicated vi
   - `summaryTone` (`string`, required): Desired summary style (`professional`, `engaging`, `concise`).
   - `theme` (`string`, required): UI theme selection (`dark`, `light`).
 
+#### Payload Envelope: `SyncData`
+
+- **Properties**: `articles` (`Article[]`), `playlists` (`Playlist[]`), `progress` (`PlaybackProgress[]`), `preferences` (`UserPreferences`), `queue` (`string[]`), optional `deletedArticles` (`TombstoneRecord[]`), and optional `deletedPlaylists` (`TombstoneRecord[]`).
+
 ---
 
 ### 3.2 Security & Authorization Model
@@ -90,9 +109,9 @@ Data is stored server-side under `data/sync_{username}.json` and communicated vi
 The Express server enforces HMAC-signed session token authorization and input security:
 
 1. **User Authorization Isolation**: Sync requests require `Authorization: Bearer <token>` verified using `TOKEN_SECRET` (cryptographically random fallback generated per-process outside production; strictly required in production) and `crypto.timingSafeEqual`. Session tokens remain strictly in client memory state.
-2. **Username Safety & Path Confinement**: Username allowlist regex (`/^[a-z0-9_-]{3,32}$/`) and explicit path separator confinement (`DATA_DIR + path.sep`) prevent path traversal attacks when referencing `data/sync_{username}.json`.
-3. **Payload & Network Boundary Limits**: Route limiters, JSON body bounds, sync payload schema validation, DNS-resolved SSRF checks, and manual redirect validation protect backend endpoints.
-4. **Local IndexedDB Security**: Local client data is scoped within browser IndexedDB (`commutenews_db`), while session tokens are never stored in `localStorage`.
+2. **Username Safety & Path Confinement**: Username allowlist regex (`/^[a-z0-9_-]{3,32}$/`) and explicit path separator confinement (`DATA_DIR + path.sep`) prevent path traversal attacks when referencing `data/sync_{username}.json`, protected by per-user write serialization locks (`withUserSyncLock`).
+3. **Payload & Network Boundary Limits**: Route limiters (`rateLimitStore` bounded and periodically swept), JSON body bounds, strict item-level sync payload validation on both server (`isValidSyncPayload`) and client (`ApiService.getBackupData()`), `audio/*` MIME validation (`buildAudioDataUrl`), DNS-pinned public IP HTTP/HTTPS requests (`resolveSafePublicIp` failing closed on DNS errors), and manual redirect hop checks protect backend endpoints.
+4. **Local IndexedDB Security & Account Isolation**: Local client data is scoped within browser IndexedDB (`commutenews_db`), session tokens are never stored in `localStorage`, and switching signed-in accounts clears the prior owner's local library before loading the active user's cloud backup.
 
 ---
 
@@ -100,8 +119,8 @@ The Express server enforces HMAC-signed session token authorization and input se
 
 1. **Offline-First Local Writes**: Client mutations update in-memory refs immediately and write to local IndexedDB (`src/lib/db.ts`) for zero-latency UI reactivity.
 2. **Bi-Directional Server Sync**:
-   - `syncWithServer()` fetches latest backup via `ApiService.getBackupData(token)` and pushes merged data via `ApiService.backupData(token, payload)`.
-3. **Conflict Resolution Strategy**: Last-write-wins timestamp merging (`updatedAt ?? createdAt` for articles/playlists, `lastPlayed` for playback progress) paired with tombstoned deletion tracking (`deletedArticleIdsRef`, `deletedPlaylistIdsRef`) and `localPrefsDirtyRef` prevents deleted records from resurrecting or local edits from being overwritten.
+   - `syncWithServer()` fetches latest backup via `ApiService.getBackupData(token)` and pushes merged data via `ApiService.backupData(token, payload)` under per-user server write locking.
+3. **Conflict Resolution Strategy**: Last-write-wins timestamp merging (`updatedAt ?? createdAt` for articles/playlists, `lastPlayed` for playback progress) paired with persistent IndexedDB deletion tombstones (`deletedArticles`, `deletedPlaylists`, pruned after 30 days / max 500 entries) and `localPrefsDirtyRef` prevents deleted records from resurrecting across reloads or local edits from being overwritten.
 4. **Audio Binary Handling**: Raw synthesized audio buffers or base64 strings are stored locally in IndexedDB, preserving per-device `isDownloaded` flags accurately.
 
 ---
