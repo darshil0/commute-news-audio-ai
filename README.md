@@ -1,13 +1,13 @@
 # CommuteBrief: Smart Commute Audio Briefings
 
-[![CI](https://github.com/darshil0/commute-news-audio-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/darshil0/commute-news-audio-ai/actions/workflows/ci.yml)
+[![CI](https://github.com/darshil0/commute-news-audio-ai/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/darshil0/commute-news-audio-ai/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/github/package-json/v/darshil0/commute-news-audio-ai?color=blue)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
-[![Node](https://img.shields.io/badge/Node-%E2%89%A522-339933.svg)](https://nodejs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178c6.svg)](https://www.typescriptlang.org/)
-[![React](https://img.shields.io/badge/React-19.0-61dafb.svg)](https://react.dev/)
+[![Node](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdarshil0%2Fcommute-news-audio-ai%2Fmain%2Fpackage.json&query=%24.engines.node&label=node&color=339933)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/github/package-json/dependency-version/darshil0/commute-news-audio-ai/dev/typescript?label=TypeScript&color=3178c6)](https://www.typescriptlang.org/)
+[![React](https://img.shields.io/github/package-json/dependency-version/darshil0/commute-news-audio-ai/react?label=React&color=61dafb)](https://react.dev/)
 
-CommuteBrief is a full-stack web application designed to optimize daily commutes. It transforms real-time news search queries, web articles, and custom text into structured, audio-first briefings narrated by customizable AI voice profiles or client-side speech fallbacks.
+CommuteBrief turns news searches, web articles, and pasted text into short audio briefings for your commute. Narration comes from selectable AI voices, with a client-side speech fallback.
 
 ---
 
@@ -15,75 +15,76 @@ CommuteBrief is a full-stack web application designed to optimize daily commutes
 
 ### 📡 Real-Time News Search (Gemini Search Grounding)
 
-- **Live Web Grounding**: Search real-time news topics using Gemini Search Grounding (`gemini-4-hydrogen` by default; configurable via `GEMINI_TEXT_MODEL`).
-- **Source Citations**: Preview live web citations and original source links alongside the generated summary.
-- **Instant Brief Creation**: One-tap action to save grounded briefings to your queue or stream audio immediately.
+- **Live web grounding**: Search current news with Gemini Search Grounding. The default text model is set by `GEMINI_TEXT_MODEL` (see [Environment Variables](#-environment-variables)).
+- **Source citations**: View live citations and original links next to each summary. Only `http`/`https` links are shown.
+- **Instant brief creation**: Save a grounded briefing to your queue or stream it immediately.
 
 ### 📰 Web URL & Text Intake
 
-- **URL Extraction**: Import news articles and blog posts directly via URL.
-- **Text Summarization**: Paste custom text or notes to generate structured commute audio briefs.
+- **URL extraction**: Import articles and blog posts by URL. If the page cannot be fetched, the API returns an error. It only falls back to a web-search summary when the request opts in, and the UI then labels the result "Summarized from web search, not from the page itself".
+- **Text summarization**: Paste text or notes to generate a structured brief.
 
-### 🎧 Adaptive Audio Player & Playback Controls
+### 🎧 Adaptive Audio Player
 
-- **Custom Audio Controls**: Play, pause, seek, and skip between queued briefings.
-- **Fluid Speed Control**: Adjustable speed slider (`0.5x` to `2.0x`) and quick preset buttons (`0.5x`, `1.0x`, `1.25x`, `1.5x`, `1.75x`, `2.0x`).
-- **Sleep Timer**: Configurable countdown timer (5m to 60m) that automatically pauses playback when expired.
+- **Controls**: Play, pause, seek, and skip between queued briefings.
+- **Speed**: Slider from `0.5x` to `2.0x` plus presets (`0.5x`, `1.0x`, `1.25x`, `1.5x`, `1.75x`, `2.0x`).
+- **Sleep timer**: 5 to 60 minutes, then playback pauses automatically.
 
 ### 🔊 AI Narrator Voice Profiles
 
-- **5 Distinct Voice Profiles**: Tailored styles including Zephyr (Calm Narrator), Kore (Energetic Host), Charon (Mellow Storyteller), Puck (Crisp Newsreader), and Fenrir (Bold Anchor).
-- **Live Audition Preview**: Audition and test each voice profile directly in the settings panel before generating briefs.
+- **Five voices**: Zephyr (Calm Narrator), Kore (Energetic Host), Charon (Mellow Storyteller), Puck (Crisp Newsreader), and Fenrir (Bold Anchor).
+- **Live audition**: Preview each voice in settings before generating briefs.
 
 ### ⌨️ Desktop Keyboard Shortcuts
 
-- **Fast Playback & Navigation**: Use `Space` to play/pause, `N` / `P` for next and previous tracks, `J` / `K` to cycle tabs, and `?` to open the Shortcuts Guide (`Escape` dismisses).
-- **Smart Focus Guards**: Shortcuts automatically yield while typing in forms, adjusting interactive buttons/sliders, holding modifier keys, or when dialogs are open.
+- `Space` play/pause, `N` / `P` next/previous track, `J` / `K` cycle tabs, `?` opens the Shortcuts Guide, `Escape` closes it.
+- Shortcuts pause while you type in forms, use sliders or buttons, hold modifier keys, or have a dialog open.
 
-### 📴 Offline Persistence, Sync & Haptic Feedback
+### 📴 Offline Persistence, Sync & Haptics
 
-- **IndexedDB Local Engine**: Save articles, playlists, deletion tombstones, and listening history locally with account-isolated storage across sign-ins.
-- **Tactile Haptics**: Snappy vibration feedback on tap, skip, and playback completion.
+- **IndexedDB storage**: Articles, playlists, deletion tombstones, and listening history are stored locally, isolated per account.
+- **Cross-device sync**: Revision-checked sync (see [Sync behavior](#sync-behavior)).
+- **Haptics**: Vibration feedback on tap, skip, and playback completion.
 
 ---
 
 ## 🛠️ Tech Stack & Architecture
 
-- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Framer Motion (`motion/react`), Lucide Icons.
-- **Backend**: Express server on Node.js (`server.ts`, default port `3000`, configurable via `PORT`), handling Gemini AI summarization, search grounding, Text-to-Speech proxying, session token authentication (`/api/auth`), and per-user write-locked, revision-checked cross-device sync (`/api/sync`).
-- **AI Engine**: `@google/genai` TypeScript SDK (`^3.7.0`) utilizing `gemini-4-hydrogen` with Google Search Grounding tools and `gemini-3.8-flash-lite-tts` (`v1beta` client) for TTS generation. Both model IDs are overridable via environment variables.
-- **Persistence & Sync**: Local IndexedDB persistence engine (`src/lib/db.ts`) with persistent deletion tombstones, account-owner isolation, and authenticated REST endpoints (`/api/sync/save`, `/api/sync/get`) validated on both client and server.
+- **Frontend**: React, TypeScript, Vite, Tailwind CSS v4, Framer Motion (`motion/react`), Lucide Icons.
+- **Backend**: Express on Node.js (`server.ts`, port `3000` by default). It handles Gemini summarization, search grounding, TTS proxying, token authentication (`/api/auth`), and cross-device sync (`/api/sync`).
+- **AI**: `@google/genai` SDK with Google Search Grounding for text and a configurable TTS model (`v1beta` client). Both model IDs come from environment variables. Exact dependency versions are in `package.json`.
+- **Persistence**: Browser IndexedDB (`src/lib/db.ts`) plus file-based server storage under `DATA_DIR`.
 
 ---
 
 ## ⚡ Quick Start
 
-**Prerequisites:** Node.js **22 or newer** and npm (npm is the project's single supported package manager).
+**Prerequisites:** Node.js 22 or newer and npm (the only supported package manager).
 
 ```bash
-git clone https://github.com/darshil0/commute-news-audio-ai.git
+git clone [https://github.com/darshil0/commute-news-audio-ai.git](https://github.com/darshil0/commute-news-audio-ai.git)
 cd commute-news-audio-ai
 npm ci
 cp .env.example .env        # then set GEMINI_API_KEY in .env
 npm run dev                 # http://localhost:3000
 ```
 
-`npm run dev` sets `NODE_ENV=development`, so `TOKEN_SECRET` is optional locally (an ephemeral secret is generated, and sessions reset on every restart). Never commit `.env`.
+`npm run dev` sets `NODE_ENV=development`, so `TOKEN_SECRET` is optional locally. An ephemeral secret is generated, and all sessions reset on every restart. Never commit `.env`.
 
 ---
 
 ## 🔑 Environment Variables
 
-Copy `.env.example` to `.env` and fill in the values. The full set of supported variables:
+Copy `.env.example` to `.env`. The same variables are listed there with comments.
 
 ### Required
 
-| Variable         | Description                                                                                                                                                                                           |
-| :--------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GEMINI_API_KEY` | Google Gemini API key. Required for AI summarization, search grounding, and TTS. Keep it server-side only; it must never appear in the client bundle (CI enforces this).                               |
-| `TOKEN_SECRET`   | Minimum **32-character** secret used to HMAC-sign session tokens. **Required unless `NODE_ENV` is `development` or `test`**; the server refuses to start otherwise with a `FATAL` error.               |
+| Variable         | Description |
+| :--------------- | :---------- |
+| `GEMINI_API_KEY` | Google Gemini API key for summarization, search grounding, and TTS. Server-side only. `npm run check:secrets` fails if it appears in `dist/`. |
+| `TOKEN_SECRET`   | Secret of at least **32 characters** used to HMAC-sign session tokens. Required unless `NODE_ENV` is `development` or `test`. The server refuses to start without it. |
 
-Generate a strong secret with:
+Generate a secret:
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
@@ -91,163 +92,188 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 
 ### Optional
 
-| Variable                                          | Default                     | Description                                                                                                                      |
-| :------------------------------------------------ | :-------------------------- | :------------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`                                        | *(set by npm scripts)*      | `development`, `test`, or `production`. `npm run dev` / `npm test` / `npm start` set it automatically. In `development`, the server enables the Vite dev middleware and relaxes CSP. |
-| `PORT`                                            | `3000`                      | TCP port the server listens on.                                                                                                  |
-| `DATA_DIR`                                        | `./data`                    | Directory for user accounts and per-user sync snapshots. Must be on persistent storage in production (see Deployment Constraints). |
-| `ALLOW_ANON_AI`                                   | `false`                     | When `true`, AI routes may be called without authentication (strict anonymous per-IP rate limits apply).                         |
-| `TRUST_PROXY`                                     | `0`                         | Express trust-proxy setting (hop count, CIDR/IP list, or keyword). Leave at `0` unless running behind a reverse proxy you control. |
-| `AUTH_TOKEN_TTL_DAYS`                             | `7`                         | Session token lifetime in days.                                                                                                  |
-| `MAX_USERS`                                       | `5000`                      | Registration cap (`0` = unlimited).                                                                                              |
-| `ALLOWED_FETCH_PORTS`                             | `80,443`                    | Outbound ports permitted for article URL extraction.                                                                             |
-| `GEMINI_TEXT_MODEL`                               | `gemini-4-hydrogen`         | Text model for summarization and search grounding. See the model lifecycle note below.                                           |
-| `GEMINI_TTS_MODEL`                                | `gemini-3.8-flash-lite-tts` | Text-to-Speech model (`v1beta` client).                                                                                          |
-| `GEMINI_THINKING_LEVEL`                           | `LOW`                       | `LOW`, `MEDIUM`, `HIGH`, or `XHIGH`. `MINIMAL` is rejected by `gemini-4-hydrogen` (HTTP 400); other models may differ.           |
-| `GLOBAL_RATE_LIMIT_PER_MIN`                       | `60`                        | Global per-IP request limit per minute.                                                                                          |
-| `AI_ROUTE_LIMIT_PER_MIN`                          | `15`                        | Per-IP AI route limit per minute.                                                                                                |
-| `AI_USER_LIMIT_PER_MIN` / `AI_USER_LIMIT_PER_DAY` | `10` / `200`                | Per-user AI quota per minute / per day.                                                                                          |
-| `REGISTER_LIMIT_PER_HOUR`                         | `5`                         | Registrations allowed per IP per hour.                                                                                           |
-| `LOG_PII`                                         | `false`                     | When `true`, logs usernames and IPs unredacted. By default they are hashed or truncated.                                         |
+| Variable | Default | Description |
+| :------- | :------ | :---------- |
+| `NODE_ENV` | set by npm scripts | `development`, `test`, or `production`. `npm run dev`, `npm test`, and `npm start` set it for you. Development enables Vite middleware and disables CSP. |
+| `PORT` | `3000` | Listening port. |
+| `DATA_DIR` | `./data` | Accounts and sync snapshots. Needs persistent storage in production. |
+| `ALLOW_ANON_AI` | `false` | If `true`, AI routes accept unauthenticated calls under stricter per-IP limits (5/min, 30/day). |
+| `TRUST_PROXY` | `0` | Integer hop count, or a CIDR/IP list or keyword. `0` trusts no proxy. |
+| `AUTH_TOKEN_TTL_DAYS` | `7` | Session token lifetime. |
+| `MAX_USERS` | `5000` | Registration cap (`0` = unlimited). |
+| `ALLOWED_FETCH_PORTS` | `80,443` | Outbound ports allowed for URL extraction. |
+| `GEMINI_TEXT_MODEL` | `gemini-4-hydrogen` | Text model. See the lifecycle note below. |
+| `GEMINI_TTS_MODEL` | `gemini-3.8-flash-lite-tts` | TTS model. |
+| `GEMINI_THINKING_LEVEL` | `low` | Thinking level applied to summarize and search calls. Accepted values depend on the model; see `src/config` for the validated list. |
+| `GLOBAL_RATE_LIMIT_PER_MIN` | `60` | Global per-IP limit per minute. |
+| `AI_ROUTE_LIMIT_PER_MIN` | `15` | Per-IP AI route limit per minute. |
+| `AI_USER_LIMIT_PER_MIN` / `AI_USER_LIMIT_PER_DAY` | `10` / `200` | Per-user AI quotas. |
+| `REGISTER_LIMIT_PER_HOUR` | `5` | Registrations per IP per hour. |
+| `LOG_PII` | `false` | If `true`, logs raw usernames and full IPs. |
 
-> **Model lifecycle:** `gemini-4-hydrogen` is a short-term GA release with a minimum 45-day retirement notice. Pin your model via `GEMINI_TEXT_MODEL`, watch Google's deprecation announcements, and re-test before switching.
+> **Model lifecycle:** `gemini-4-hydrogen` is a short-term GA model with a minimum 45-day retirement notice. Pin it through `GEMINI_TEXT_MODEL`, watch Google's deprecation announcements, and re-test before switching.
 
 ### Troubleshooting startup
 
-If the server exits with `FATAL: TOKEN_SECRET environment variable (minimum 32 characters) must be set unless NODE_ENV is 'development' or 'test'`, either set a 32+ character `TOKEN_SECRET` in `.env` (or the process environment) or run `npm run dev` for local development.
+If the server exits with `FATAL: TOKEN_SECRET ... must be set unless NODE_ENV is 'development' or 'test'`, set a 32+ character `TOKEN_SECRET` in `.env` or the process environment, or use `npm run dev` locally.
 
 ---
 
 ## 🌐 API Overview
 
-The authoritative contract (schemas, error codes, limits) lives in [`specs/SYSTEM_SPEC.md`](./specs/SYSTEM_SPEC.md). Summary:
+The full contract (schemas, error codes, limits) is in [`specs/SYSTEM_SPEC.md`](./specs/SYSTEM_SPEC.md).
 
-| Method | Path                        | Auth                             | Description                                                                 |
-| :----- | :-------------------------- | :------------------------------- | :-------------------------------------------------------------------------- |
-| `GET`  | `/healthz`                  | None                             | Liveness/readiness check (also used by the CI smoke test).                  |
-| `POST` | `/api/auth/register`        | None (rate-limited)              | Create an account and receive a session token.                              |
-| `POST` | `/api/auth/login`           | None (rate-limited)              | Authenticate and receive a session token.                                   |
-| `GET`  | `/api/sync/get`             | Bearer token                     | Download the account's sync snapshot.                                       |
-| `POST` | `/api/sync/save`            | Bearer token                     | Upload a sync snapshot; a stale revision is rejected with `409`.            |
-| `POST` | `/api/articles/extract`     | Bearer token (or `ALLOW_ANON_AI`) | SSRF-safe URL fetch and summarization.                                      |
-| `POST` | `/api/articles/summarize`   | Bearer token (or `ALLOW_ANON_AI`) | Summarize pasted text.                                                      |
-| `POST` | `/api/articles/search-news` | Bearer token (or `ALLOW_ANON_AI`) | Real-time news via Search Grounding.                                        |
-| `POST` | `/api/articles/tts`         | Bearer token (or `ALLOW_ANON_AI`) | Text-to-Speech via the configured TTS model.                                |
+| Method | Path | Auth | Description |
+| :----- | :--- | :--- | :---------- |
+| `GET` | `/healthz` | None | Returns 200 only if `DATA_DIR` is writable and `TOKEN_SECRET` is set. |
+| `POST` | `/api/auth/register` | None (rate-limited) | Create an account and receive a token. |
+| `POST` | `/api/auth/login` | None (rate-limited) | Authenticate and receive a token. |
+| `POST` | `/api/auth/change-password` | Bearer | Verify the current password, set a new one, invalidate old tokens, and return a new token. |
+| `POST` | `/api/auth/logout-all` | Bearer | Invalidate all existing tokens for the account. |
+| `DELETE` | `/api/auth/account` | Bearer + password | Delete the account and its sync data. |
+| `GET` | `/api/sync/get` | Bearer | Download the sync snapshot and its `rev`. |
+| `POST` | `/api/sync/save` | Bearer | Upload a snapshot with `baseRev`. A stale revision returns `409`. |
+| `POST` | `/api/articles/extract` | Bearer (or `ALLOW_ANON_AI`) | SSRF-safe URL fetch and summary. |
+| `POST` | `/api/articles/summarize` | Bearer (or `ALLOW_ANON_AI`) | Summarize pasted text. |
+| `POST` | `/api/articles/search-news` | Bearer (or `ALLOW_ANON_AI`) | News via Search Grounding. |
+| `POST` | `/api/articles/tts` | Bearer (or `ALLOW_ANON_AI`) | Text-to-Speech. |
 
-Authentication failures return `401`; quota and rate-limit violations return `429` with a `Retry-After` header. AI routes report upstream failures explicitly rather than returning placeholder content.
+### Status and error codes
+
+| Status | Code | Meaning |
+| :----- | :--- | :------ |
+| 400 | n/a | Invalid input, including blocked URLs. |
+| 401 | n/a | Missing, expired, or revoked token (`WWW-Authenticate: Bearer`). |
+| 409 | `SYNC_CONFLICT` | Stale `baseRev`. The body includes `serverRev` and `snapshot`. |
+| 413 | n/a | Body over the route limit. |
+| 429 | n/a | Rate or quota limit, with `Retry-After`. |
+| 502 | `FETCH_FAILED`, `UNSUPPORTED_CONTENT_TYPE`, `MODEL_OUTPUT_INVALID` | Upstream fetch or model failure. |
+| 503 | n/a | Gemini unavailable after retries, with `Retry-After`. |
+
+Error bodies have the form `{ error, code, requestId }`. 5xx responses never include internal details. Successful `extract` responses include `source: "fetched" | "grounded"`.
+
+### Body limits
+
+| Route | Limit |
+| :---- | :---- |
+| `/api/auth/*`, `/api/articles/extract`, `/api/articles/search-news` | 16 KB |
+| `/api/articles/tts` | 64 KB |
+| `/api/articles/summarize` | 1 MB |
+| `/api/sync/save` | 10 MB (parsed only after authentication) |
 
 ---
 
-## 📚 Documentation Map
+## 🔒 Security Model
 
-This repository follows **Spec-Driven Development (SDD)** principles where specs serve as the source of truth. The complete documentation structure is organized as follows:
+- **Accounts**: Usernames match `/^[a-z0-9_-]{3,32}$/`. The reserved names `__proto__`, `constructor`, and `prototype` are rejected.
+- **Passwords**: Hashed with a salted, async key-derivation function. Parameters are stored per user, and older hashes are upgraded on the next successful login.
+- **Tokens**: HMAC-signed, expiring, and bound to a per-user token version. Changing the password or calling `logout-all` invalidates every earlier token.
+- **URL extraction**: DNS failures are treated as errors. Validated public IPs are pinned, every redirect is re-checked, private, loopback, link-local, and reserved ranges (including IPv4-mapped IPv6) are blocked, and only `ALLOWED_FETCH_PORTS` are allowed. URLs with embedded credentials are rejected.
+- **Prompt handling**: Fetched and pasted text is treated as untrusted data and kept out of system instructions.
+- **Headers**: `helmet` with a strict CSP in production, and `Cache-Control: no-store` on all `/api` responses.
+- **Logging**: Every request has an `X-Request-Id`. Usernames are logged as short hashes and IPs are truncated unless `LOG_PII=true`. Keep logs only as long as you need them for operations, and set that retention in your hosting platform.
+- **Client**: Where the session token is stored is documented in `specs/SYSTEM_SPEC.md`. No secrets are shipped in the client bundle.
 
-| Document                                                                     | Description                                 | Key Focus Areas                                                                      |
-| :--------------------------------------------------------------------------- | :------------------------------------------ | :----------------------------------------------------------------------------------- |
-| **[`AGENTS.md`](./AGENTS.md)**                                               | Spec-Driven Development rules & constraints | SDD lifecycle, ambiguity protocols (`[NEEDS CLARIFICATION]`), system rules           |
-| **[`specs/SYSTEM_SPEC.md`](./specs/SYSTEM_SPEC.md)**                         | Master System Specification                 | System scope, Express sync schema, auth security, user stories, acceptance criteria  |
-| **[`specs/IMPLEMENTATION_PLAN.md`](./specs/IMPLEMENTATION_PLAN.md)**         | Architecture Mapping & Roadmap              | Component mapping, completed roadmap phases, defect tracking catalog                 |
-| **[`specs/VALIDATION_CHECKLIST.md`](./specs/VALIDATION_CHECKLIST.md)**       | Verification & QA Protocol                  | Type safety, production build validation, feature AC checks, defect verifications    |
-| **[`specs/CODEBASE_AUDIT_FOLLOWUP.md`](./specs/CODEBASE_AUDIT_FOLLOWUP.md)** | Audit Follow-Up Resolution Log              | Audit remediation status and verification record                                     |
-| **[`walkthrough.md`](./walkthrough.md)**                                     | Safeguards & Verification Walkthrough       | End-to-end verification traces for URL extraction, sync locking, and session auth    |
-| **[`CHANGELOG.md`](./CHANGELOG.md)**                                         | Release & Version History                   | Version release notes following [Keep a Changelog](https://keepachangelog.com/)      |
-| **[`HANDOFF_LOG.md`](./HANDOFF_LOG.md)**                                     | Agent Handoff & Audit Logs                  | Engineering audits, visual layout verifications, and context handoff logs            |
-| **[`LICENSE`](./LICENSE)**                                                   | Open-source MIT License                     | Project license terms and permissions                                                |
+### Sync behavior
+
+- Each snapshot has a revision. Clients send `baseRev` on save. On `409`, the client merges using the existing tombstone rules and retries once.
+- Deletion tombstones older than 90 days are dropped, and at most 1000 are kept per list. A device offline for longer than 90 days may not receive older deletions.
+- Only validated fields are stored. Unknown fields are discarded.
 
 ---
 
-## 📋 Specification & Maintenance
+## 🚢 Deployment Constraints
 
-CommuteBrief adheres to strict **Spec-Driven Development (SDD)** principles. Maintenance and quality assurance protocols ensure high code quality, security, and stability:
+Accounts and sync snapshots are files under `DATA_DIR`. Sync locks and rate-limit counters live in process memory.
 
-- **System Specification**: Functional requirements, user stories, API endpoints (`/api/sync/*`, `/api/auth/*`, `/api/articles/*`), and data models (`Article`, `Playlist`, `PlaybackProgress`, `TombstoneRecord`, `UserPreferences`, `SyncData`) are defined in [`specs/SYSTEM_SPEC.md`](./specs/SYSTEM_SPEC.md).
-- **Type Safety & Test Verification**: All contributions must pass type checking (`npm run lint` / `tsc --noEmit`), the unit tests and Express SIT verification (`npm test`, covering `src/**/*.test.ts`, `scripts/**/*.test.ts` and `scripts/sit_verify.ts`), and production bundling (`npm run build`). CI enforces all of these on every push and pull request.
-- **Safety & Input Boundaries**:
-  - Article URL extraction fails closed on unresolvable DNS lookups, pins validated public IP connections, re-checks every redirect, restricts outbound ports (`ALLOWED_FETCH_PORTS`), and rejects private, loopback, link-local and other reserved address ranges.
-  - Sync endpoints enforce username allowlists (`/^[a-z0-9_-]{3,32}$/`), signed expiring session tokens, per-user sync write locks, and client/server schema checks.
-  - AI routes require authentication (unless `ALLOW_ANON_AI=true`) and are protected by per-IP and per-user rate limits.
-  - API responses are sent with `Cache-Control: no-store`; logs redact usernames and IPs unless `LOG_PII=true`.
-- **Defect & Regression Prevention**: Ongoing maintenance items, including persistent tombstone reconciliation, account store isolation, audio cache cleanup, and speech synthesis seeking/speed updates, are verified against [`specs/VALIDATION_CHECKLIST.md`](./specs/VALIDATION_CHECKLIST.md) and tracked in [`specs/IMPLEMENTATION_PLAN.md`](./specs/IMPLEMENTATION_PLAN.md).
+- **Single instance only.** Multiple replicas can lose data, and locks and limits don't coordinate between them.
+- **Persistent storage required.** Mount `DATA_DIR` on a persistent volume and back it up. Ephemeral filesystems and most serverless platforms lose data on restart.
+- **Stable secrets.** Reuse the same `TOKEN_SECRET`, or every session is invalidated.
+- **Reverse proxy.** Set `TRUST_PROXY` to the exact number of trusted hops or their CIDR range. A wrong value lets clients spoof IPs and bypass per-IP limits. Terminate TLS at the proxy.
+- **Health checks.** Use `GET /healthz`.
+- **Production install.** The production server needs only `dist/` and production dependencies (`npm ci --omit=dev`).
+
+Moving to SQLite or PostgreSQL is the recommended path to horizontal scaling and is not implemented yet.
+
+---
+
+## ⬆️ Upgrading to 2.0
+
+- **Sessions**: Old-format tokens are rejected. Users must sign in again.
+- **Auth status**: Authentication failures now return `401` instead of `403`.
+- **Sync**: `POST /api/sync/save` requires `baseRev`. Clients on older versions will receive `409` or `400` until updated.
+- **Password hashes**: Upgraded automatically on each user's next successful login.
+- **Local data**: IndexedDB data stays in place. The client keeps a `lastKnownRev` per account.
+
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full list.
 
 ---
 
 ## ⚙️ Development & Build Commands
 
 ```bash
-# Install dependencies (lockfile-exact)
-npm ci
-
-# Start development server (sets NODE_ENV=development)
-npm run dev
-
-# Run TypeScript linting check
-npm run lint
-
-# Run unit & Express SIT verification tests (sets NODE_ENV=test)
-npm test
-
-# Format codebase with Prettier
-npm run format
-
-# Build for production (web bundle in dist/ and server bundle dist/server.cjs)
-npm run build
-
-# Scan the built client bundle for leaked secrets (run after build)
-npm run check:secrets
-
-# Start production server (sets NODE_ENV=production; requires a prior build)
-npm run start
-
-# Remove build output
-npm run clean
+npm ci                 # lockfile-exact install
+npm run dev            # development server (NODE_ENV=development)
+npm run lint           # TypeScript check (tsc --noEmit)
+npm test               # unit tests + Express SIT (NODE_ENV=test)
+npm run build          # dist/ (web) and dist/server.cjs (server)
+npm run check:secrets  # scan dist/ for leaked secrets (run after build)
+npm run start          # production server (NODE_ENV=production; build first)
 ```
 
-Running in production requires `GEMINI_API_KEY` and a 32+ character `TOKEN_SECRET`, supplied via `.env` or the process environment.
+Check `package.json` for any additional scripts, such as `format` or `clean`.
 
----
-
-## 🚢 Deployment Constraints
-
-CommuteBrief currently stores accounts and sync snapshots as files under `DATA_DIR`, and keeps its sync locks and rate-limit counters in process memory. This has direct operational consequences:
-
-- **Single instance only.** Running multiple replicas will corrupt or lose data and make rate limits and sync locks ineffective, because they do not coordinate across processes.
-- **Persistent storage required.** Mount `DATA_DIR` on a persistent volume. Ephemeral container filesystems and most serverless platforms will lose all accounts and sync data on restart or redeploy. Back up `DATA_DIR` regularly.
-- **Stable secrets.** Provide the same `TOKEN_SECRET` across restarts, or all sessions are invalidated.
-- **Reverse proxy.** If deployed behind a proxy or load balancer, set `TRUST_PROXY` to the exact number of trusted hops (or its CIDR range). An incorrect value lets clients spoof their IP and bypass per-IP rate limits. Terminate TLS at the proxy.
-- **Health checks.** Use `GET /healthz` for liveness and readiness probes.
-
-Migrating persistence to a database (for example SQLite or PostgreSQL) is the recommended path to horizontal scaling and is not yet implemented.
+Production needs `GEMINI_API_KEY` and a 32+ character `TOKEN_SECRET`, from `.env` or the process environment.
 
 ---
 
 ## 🤖 Continuous Integration
 
-The GitHub Actions workflow (`.github/workflows/ci.yml`) runs on every push and pull request to `main` and executes, in order:
+`.github/workflows/ci.yml` runs on every push and pull request:
 
-| Step       | Command                        | Purpose                                                                                                                                         |
-| :--------- | :----------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Install    | `npm ci`                       | Clean, lockfile-exact dependency install on Node.js 22                                                                                          |
-| Type check | `npm run lint`                 | Full TypeScript verification with zero errors                                                                                                   |
-| Tests      | `npm test`                     | Unit tests plus the Express server integration suite                                                                                            |
-| Build      | `npm run build`                | Production web bundle (`dist/`) and server bundle (`dist/server.cjs`)                                                                           |
-| Secret scan | `npm run check:secrets`       | Scans `dist/` for leaked API key literals or server env identifiers in client bundles                                                           |
-| Audit      | `npm audit --audit-level=high` | Fails on any known high or critical dependency vulnerability                                                                                    |
-| Smoke test | *inline script*                | Boots the built server in a clean directory: verifies it **refuses to start without `TOKEN_SECRET`**, then starts with `NODE_ENV=production` and a 32+ char secret and confirms `/healthz` and the SPA index page respond |
+| Step | Command | Purpose |
+| :--- | :------ | :------ |
+| Install | `npm ci` | Lockfile-exact install on Node.js 22 |
+| Type check | `npm run lint` | TypeScript verification |
+| Tests | `npm test` | Unit tests and Express integration suite |
+| Build | `npm run build` | Web and server bundles |
+| Secret scan | `npm run check:secrets` | Fails if `dist/` contains `GEMINI_API_KEY` or an `AIza…` key pattern |
+| Audit | `npm audit --omit=dev --audit-level=high` | Fails on high or critical production dependency vulnerabilities |
+| Smoke test | production smoke script | In a clean directory with production dependencies only, confirms the server refuses to start without `TOKEN_SECRET`, then starts with one and serves `/healthz` and the index page |
 
-The smoke test exercises production startup behavior: the server intentionally fails fast when `NODE_ENV` is not `development`/`test` and `TOKEN_SECRET` is missing or shorter than 32 characters. Set these in `.env` (see Environment Variables above) when running outside CI.
+---
+
+## 📚 Documentation Map
+
+This project follows Spec-Driven Development: the specs are the source of truth.
+
+| Document | Description |
+| :------- | :---------- |
+| [`AGENTS.md`](./AGENTS.md) | SDD rules, ambiguity protocol (`[NEEDS CLARIFICATION]`), system rules |
+| [`specs/SYSTEM_SPEC.md`](./specs/SYSTEM_SPEC.md) | Endpoints, schemas, error codes, auth, acceptance criteria |
+| [`specs/IMPLEMENTATION_PLAN.md`](./specs/IMPLEMENTATION_PLAN.md) | Architecture mapping, roadmap, defect catalog (ID, status, test) |
+| [`specs/VALIDATION_CHECKLIST.md`](./specs/VALIDATION_CHECKLIST.md) | Verification and QA protocol |
+| [`specs/CODEBASE_AUDIT_FOLLOWUP.md`](./specs/CODEBASE_AUDIT_FOLLOWUP.md) | Audit remediation log |
+| [`walkthrough.md`](./walkthrough.md) | Verification traces for extraction, sync locking, and auth |
+| [`CHANGELOG.md`](./CHANGELOG.md) | Release history ([Keep a Changelog](https://keepachangelog.com/)) |
+| [`HANDOFF_LOG.md`](./HANDOFF_LOG.md) | Engineering audits and handoff notes, including items needing human review |
+
+All contributions must pass `npm run lint`, `npm test`, and `npm run build`. CI enforces this.
 
 ---
 
 ## 📄 License
 
-This project is licensed under the [MIT License](./LICENSE).
+CommuteBrief is licensed under the [MIT License](./LICENSE).
 
 ### Licensing notes
 
-Some files that originate from the Google AI Studio repository template carry `SPDX-License-Identifier: Apache-2.0` headers. Those headers are intentionally preserved and apply to the files that carry them; the rest of the repository is MIT. To list the affected files:
+Files that originate from the Google AI Studio template carry `SPDX-License-Identifier: Apache-2.0` headers. These headers are preserved on purpose and apply to those files only. Everything else is MIT. To list the affected files:
 
 ```bash
-grep -rl "Apache-2.0" --exclude-dir=node_modules --exclude-dir=dist .
+git grep -l "SPDX-License-Identifier: Apache-2.0"
 ```
 
-Maintainers should confirm the intended licensing of these files. This note is informational and not legal advice.
+Affected files at the time of writing: `server.ts` (add the others from the command output above).
+
+A maintainer should confirm the intended licensing of these files. This note is informational and not legal advice.
