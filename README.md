@@ -1,7 +1,7 @@
 # CommuteBrief: Smart Commute Audio Briefings
 
 [![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)](#)
-[![Version](https://img.shields.io/badge/version-v1.9.4-blue.svg)](./package.json)
+[![Version](https://img.shields.io/badge/version-v2.0.0-blue.svg)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178c6.svg)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/React-19.0-61dafb.svg)](https://react.dev/)
@@ -57,15 +57,39 @@ CommuteBrief is a full-stack web application designed to optimize daily commutes
 
 ## 🔑 Environment Variables
 
-The application configures required environment variables in `.env.example`:
+Copy `.env.example` to `.env` and fill in the values. The full set of supported variables:
 
-```env
-# Server Gemini API Key (Required for AI summarization & TTS)
-GEMINI_API_KEY=
+### Required
 
-# Optional Secret Key for Production Auth Tokens
-TOKEN_SECRET=
-```
+| Variable       | Description                                                                                                    |
+| :------------- | :------------------------------------------------------------------------------------------------------------- |
+| `GEMINI_API_KEY` | Google Gemini API key. Required for AI summarization, search grounding, and TTS. AI routes return `503` without it. |
+| `TOKEN_SECRET`   | Minimum **32-character** secret used to HMAC-sign session tokens. **Required unless `NODE_ENV` is `development` or `test`** — the server refuses to start otherwise with a `FATAL` error. |
+
+### Optional
+
+| Variable                  | Default            | Description                                                        |
+| :------------------------ | :----------------- | :----------------------------------------------------------------- |
+| `NODE_ENV`                | *(unset)*          | `development`, `test`, or `production`. In `development`, the server enables the Vite dev middleware and relaxes CSP. |
+| `PORT`                    | `3000`             | TCP port the server listens on.                                    |
+| `DATA_DIR`                | `./data`           | Directory for user accounts and per-user sync snapshots.           |
+| `ALLOW_ANON_AI`           | `false`            | When `true`, AI routes may be called without authentication (strict anonymous rate limits apply). |
+| `TRUST_PROXY`             | `0`                | Express trust-proxy setting (hops, CIDR/IP list, or keyword) behind reverse proxies. |
+| `AUTH_TOKEN_TTL_DAYS`     | `7`                | Session token lifetime in days.                                    |
+| `MAX_USERS`               | `5000`             | Registration cap.                                                  |
+| `ALLOWED_FETCH_PORTS`     | `80,443`           | Outbound ports permitted for article URL extraction.               |
+| `GEMINI_TEXT_MODEL`       | `gemini-4-hydrogen`| Text model for summarization and search grounding.                 |
+| `GEMINI_TTS_MODEL`        | `gemini-3.8-flash-lite-tts` | Text-to-Speech model (`v1beta` client).                   |
+| `GEMINI_THINKING_LEVEL`   | `LOW`              | `MINIMAL`, `LOW`, `MEDIUM`, `HIGH`, or `XHIGH`.                    |
+| `GLOBAL_RATE_LIMIT_PER_MIN` | `60`             | Global per-IP request limit per minute.                            |
+| `AI_ROUTE_LIMIT_PER_MIN`  | `15`               | Per-IP AI route limit per minute.                                  |
+| `AI_USER_LIMIT_PER_MIN` / `AI_USER_LIMIT_PER_DAY` | `10` / `200` | Per-user AI quota per minute / per day.                 |
+| `REGISTER_LIMIT_PER_HOUR` | `5`                | Registrations allowed per IP per hour.                             |
+| `LOG_PII`                 | `false`            | When `true`, logs usernames and IPs unredacted.                    |
+
+### Troubleshooting startup
+
+If the server exits with `FATAL: TOKEN_SECRET environment variable (minimum 32 characters) must be set unless NODE_ENV is 'development' or 'test'`, either set a 32+ character `TOKEN_SECRET` in `.env` or set `NODE_ENV=development` for local development.
 
 ---
 

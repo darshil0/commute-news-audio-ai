@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-06
+
+### 📦 Dependency Manifest Fix
+
+- **Missing Server Dependencies (`package.json`)**: Added `helmet`, `zod`, `@mozilla/readability`, and `linkedom` to `dependencies`. These were imported by `server.ts` (security headers, input validation, article extraction, HTML parsing) but absent from the package manifest, causing `npm run dev` to crash at startup with `ERR_MODULE_NOT_FOUND`.
+- **Verification**: `npm run lint`, `npm test` (17 unit tests + Express SIT suite), and `npm run build` (web + server bundle) all pass after the fix.
+
 ## [1.9.4] - 2026-12-06
 
 ### 🔧 Search Fixes, Backend Hardening, Persistent Sync & Player/UI Polish
