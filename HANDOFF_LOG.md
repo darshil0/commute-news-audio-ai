@@ -26,7 +26,7 @@ This document records the end-to-end repository audits, quality verifications, v
 - **Unit & Server SIT Suite (`npm test`)**: PASSED (`src/utils/search.test.ts` 17/17 + expanded `scripts/sit_verify.ts`).
 - **Production Build (`npm run build`)**: PASSED (`dist/` web bundle + `dist/server.cjs`).
 - **Bundle Secret Scan (`npm run check:secrets`)**: PASSED (`0 secrets/env leaks found in dist/`).
-- **Dependency Audit (`npm audit --audit-level=high` & `--omit=dev`)**: PASSED (`0 vulnerabilities`).
+- **Dependency Audit (`npm audit`, `npm audit --audit-level=high`, & `--omit=dev`)**: PASSED (`0 vulnerabilities` across all severity levels: `0` critical, `0` high, `0` moderate, `0` low; `express@4.22.3` / `qs@6.16.2` in `package-lock.json` resolves the 2 earlier moderate `qs` findings).
 - **Clean-Directory Production Smoke Test**: PASSED (`dist/server.cjs` fails fast when `TOKEN_SECRET` is missing, and serves HTTP `200` on `/healthz` and SPA HTML on `/` once configured).
 
 ### 🏁 Handoff Status
@@ -95,11 +95,11 @@ This document records the end-to-end repository audits, quality verifications, v
 - **Unit & Server SIT Suite (`npm test`)**: PASSED (`src/utils/search.test.ts` 17/17 + `scripts/sit_verify.ts`).
 - **Production Build (`npm run build`)**: PASSED (web bundle + `dist/server.cjs`).
 - **Bundle Secret Scan (`npm run check:secrets`)**: PASSED (0 findings).
-- **Dependency Audit (`npm audit --audit-level=high`)**: PASSED (only 2 moderate advisories remain, below the CI gate, via `qs` through `express` 4).
+- **Dependency Audit (`npm audit --audit-level=high`)**: PASSED (at the time of that check, 2 moderate advisories remained via `qs` through `express` 4; *superseded on 2026-12-06: `package-lock.json` pins `express@4.22.3` / `qs@6.16.2`, reducing `npm audit` to `0` vulnerabilities across all severities*).
 - **Full local CI parity**: All workflow steps verified green in order (lint → test → build → check:secrets → audit).
 
 ### 🏁 Handoff Status
-- **Current State**: Startup blocker resolved; CI pipeline steps all executable and passing locally. Remaining moderate `qs` advisories can be cleared by a future Express 5 upgrade if desired.
+- **Current State**: Startup blocker resolved; CI pipeline steps all executable and passing locally. *(Update 2026-12-06: The 2 moderate `qs` advisories have since been resolved in `package-lock.json` via `express@4.22.3` / `qs@6.16.2`, with `npm audit` reporting 0 vulnerabilities across all severity levels.)*
 
 ---
 

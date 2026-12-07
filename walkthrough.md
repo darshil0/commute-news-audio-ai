@@ -1,6 +1,6 @@
 # Security & Verification Walkthrough (`v2.0.0`)
 
-**Verification Suites**: `npm run lint` (`tsc --noEmit`), `npm test` (`src/utils/search.test.ts` + `scripts/sit_verify.ts`), `npm run build`, `npm run check:secrets`, `npm audit --audit-level=high`
+**Verification Suites**: `npm run lint` (`tsc --noEmit`), `npm test` (`src/utils/search.test.ts` + `scripts/sit_verify.ts`), `npm run build`, `npm run check:secrets`, `npm audit` & `npm audit --omit=dev` (`0` vulnerabilities across all severities)
 
 ---
 

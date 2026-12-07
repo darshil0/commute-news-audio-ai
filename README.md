@@ -238,7 +238,7 @@ Production needs `GEMINI_API_KEY` and a 32+ character `TOKEN_SECRET`, from `.env
 | Tests | `npm test` | Unit tests and Express integration suite |
 | Build | `npm run build` | Web and server bundles |
 | Secret scan | `npm run check:secrets` | Fails if `dist/` contains `GEMINI_API_KEY` or an `AIza…` key pattern |
-| Audit | `npm audit --audit-level=high` | Fails on high or critical dependency vulnerabilities (both full and `--omit=dev` trees are audited) |
+| Audit | `npm audit --audit-level=high` | CI gate failing on high/critical vulnerabilities; both `npm audit` and `npm audit --omit=dev` report `0` vulnerabilities across all severity levels (`package-lock.json` pins `express@4.22.3` / `qs@6.16.2`) |
 | Smoke test | production smoke script | In a clean directory with production dependencies only, confirms the server refuses to start without `TOKEN_SECRET`, then starts with one and serves `/healthz` and the index page |
 
 ---

@@ -61,7 +61,7 @@ All documentation in this project is organized strictly under spec-driven guidel
 | :------------------------------ | :------------------------- | :------------------------------------------------------------------------ |
 | `AGENTS.md`                     | **Master Agent Rules**     | SDD protocols, repository constraints, ambiguity management               |
 | `specs/SYSTEM_SPEC.md`          | **System Specification**   | Functional requirements, Express sync schema, auth security, user stories, ACs |
-| `specs/IMPLEMENTATION_PLAN.md`  | **Implementation Roadmap** | Component mapping, completed phases (1–12), defect tracking catalog       |
+| `specs/IMPLEMENTATION_PLAN.md`  | **Implementation Roadmap** | Component mapping, completed phases (1–13), defect tracking catalog       |
 | `specs/VALIDATION_CHECKLIST.md` | **Verification Checklist** | Automated type safety, tests, build checks, AC verification, defect tests |
 | `CHANGELOG.md`                  | **Release History**        | Chronological record of release versions and feature changes              |
 | `HANDOFF_LOG.md`                | **Agent Handoff Log**      | Quality audits, visual layout verifications, and handoff summaries        |
@@ -76,3 +76,4 @@ Before concluding any work, verify the codebase using:
 - **Test Suite**: `npm test` (`src/utils/search.test.ts` + `scripts/sit_verify.ts`)
 - **Build Check**: `npm run build` (`tsc --noEmit && vite build && esbuild ...`)
 - **Bundle Secret Scan**: `npm run check:secrets` (`scripts/check_bundle_secrets.ts`)
+- **Dependency Audit**: `npm audit` and `npm audit --omit=dev` (0 vulnerabilities against `package-lock.json`)

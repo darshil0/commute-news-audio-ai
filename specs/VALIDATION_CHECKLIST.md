@@ -34,9 +34,9 @@ Use this checklist to validate code changes and ensure compliance with the Spec-
 
 - [x] **Dependency Audit (`package-lock.json`)**:
   ```bash
-  npm audit --audit-level=high && npm audit --omit=dev --audit-level=high
+  npm audit && npm audit --omit=dev
   ```
-  _Pass Criteria_: Fails if any high or critical vulnerability is found (both commands pass locally with `0 vulnerabilities` against `package-lock.json`).
+  _Pass Criteria_: Zero vulnerabilities across all severity levels (`critical`, `high`, `moderate`, `low`, `info`), confirming the 2 earlier moderate `qs` findings are resolved by `express@4.22.3` / `qs@6.16.2` in `package-lock.json` (`0 vulnerabilities`).
 
 - [x] **Clean-Directory Production Smoke Check**:
   ```bash
@@ -171,7 +171,7 @@ Use this checklist to validate code changes and ensure compliance with the Spec-
 - [x] **DEF-42 (Readability Extraction & Explicit Grounded Consent)**: `@mozilla/readability` + `linkedom` parsing, `<source_text>` prompt isolation, explicit `allowGrounded` opt-in on fetch failure, and `"grounded"` UI disclosure verified.
 - [x] **DEF-43 (TTS Validation, Helmet CSP & Health Probe)**: `400 INVALID_VOICE`, `0.5–2.0` speed checks, `502 MODEL_OUTPUT_INVALID` audio header verification, `helmet` CSP, `Cache-Control: no-store`, `X-Request-Id`, and `GET /healthz` verified.
 - [x] **DEF-44 (Dependency Manifest & CI Secret Scan)**: Missing server dependencies restored in `package.json`, `npm run check:secrets` passes with 0 findings, and `.github/workflows/ci.yml` executes lint → test → build → check:secrets → audit → production smoke test.
-- [x] **DEF-45 (Lockfile & Script Parity)**: `package-lock.json` replaces `bun.lock`; `engines.node >= 22`, `cross-env`, and test globs verified.
+- [x] **DEF-45 (Lockfile, Audit & Script Parity)**: `package-lock.json` replaces `bun.lock` (`express@4.22.3` / `qs@6.16.2`, `0` vulnerabilities across all `npm audit` severities); `engines.node >= 22`, `cross-env`, and test globs verified.
 - [x] **DEF-46 (Thinking-Level Guard, Readability URL Context & Server Tombstone Pruning)**: `sanitizeThinkingLevelForModel`, `documentURI`/`baseURI` Readability context, and `pruneSyncTombstones` (90-day / 1,000-entry retention) verified in unit + Express SIT tests.
 - [x] **DEF-47 (Client Sync Revision, Tombstone Playback & Ref Fixes)**: `syncRev` IndexedDB restore, tombstoned playback/queue eviction, synchronous `progressRef.current`, completed cached audio reset, and grounded citation persistence verified cleanly under TypeScript and build checks.
 - [x] **DEF-48 (Intake Error/Fallback Gating & Dashboard Grounded Links)**: `401`-scoped sign-in banner, anonymous grounded fallback support, and `HomeDashboard` sanitized citation rendering verified.
