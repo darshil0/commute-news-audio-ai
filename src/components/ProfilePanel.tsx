@@ -48,6 +48,7 @@ export const ProfilePanel: React.FC = () => {
   const [password, setPassword] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSuccess, setAuthSuccess] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
   // Account management states
@@ -57,6 +58,7 @@ export const ProfilePanel: React.FC = () => {
   const [showSecurityActions, setShowSecurityActions] = useState(false);
   const [securityMsg, setSecurityMsg] = useState<string | null>(null);
   const [securityErr, setSecurityErr] = useState<string | null>(null);
+  const [securityLoading, setSecurityLoading] = useState(false);
 
   // Diagnostics and Test Suite States
   const [testing, setTesting] = useState(false);
@@ -239,6 +241,7 @@ export const ProfilePanel: React.FC = () => {
       }
     }
 
+    setAuthLoading(true);
     try {
       if (isLogin) {
         await loginUser(username, password);
@@ -254,6 +257,8 @@ export const ProfilePanel: React.FC = () => {
           ? err.message
           : "Authentication action failed. Please try again.";
       setAuthError(msg);
+    } finally {
+      setAuthLoading(false);
     }
   };
 
@@ -418,13 +423,15 @@ export const ProfilePanel: React.FC = () => {
                   id="auth-username"
                   type="text"
                   required
+                  autoComplete="username"
+                  disabled={authLoading}
                   minLength={isLogin ? undefined : 3}
                   maxLength={isLogin ? undefined : 32}
                   pattern={isLogin ? undefined : "[a-zA-Z0-9_-]{3,32}"}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="Username"
-                  className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg py-2 pl-10 pr-4 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-all"
+                  className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg py-2 pl-10 pr-4 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-all disabled:opacity-60"
                 />
               </div>
               {!isLogin && (
@@ -449,12 +456,14 @@ export const ProfilePanel: React.FC = () => {
                   id="auth-password"
                   type="password"
                   required
+                  autoComplete={isLogin ? "current-password" : "new-password"}
+                  disabled={authLoading}
                   minLength={isLogin ? undefined : 8}
                   maxLength={isLogin ? undefined : 256}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Password"
-                  className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg py-2 pl-10 pr-4 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-all"
+                  className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg py-2 pl-10 pr-4 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-all disabled:opacity-60"
                 />
               </div>
               {!isLogin && (
@@ -479,9 +488,18 @@ export const ProfilePanel: React.FC = () => {
             <button
               id="auth-submit-btn"
               type="submit"
-              className="w-full py-2.5 mt-2 bg-emerald-500 hover:bg-emerald-400 text-black text-sm font-semibold rounded-lg flex items-center justify-center gap-1.5 shadow-lg cursor-pointer transition-all active:scale-[0.99]"
+              disabled={authLoading}
+              className="w-full py-2.5 mt-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-black text-sm font-semibold rounded-lg flex items-center justify-center gap-1.5 shadow-lg cursor-pointer transition-all active:scale-[0.99]"
             >
-              <span>{isLogin ? "Log In" : "Sign Up"}</span>
+              <span>
+                {authLoading
+                  ? isLogin
+                    ? "Signing In..."
+                    : "Creating Account..."
+                  : isLogin
+                    ? "Log In"
+                    : "Sign Up"}
+              </span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
@@ -587,28 +605,41 @@ export const ProfilePanel: React.FC = () => {
                   <p className="text-xs text-emerald-600 dark:text-emerald-400">{securityMsg}</p>
                 )}
                 <div className="space-y-2">
-                  <label className="block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
+                  <label
+                    htmlFor="security-current-pw"
+                    className="block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400"
+                  >
                     Change Password
                   </label>
                   <input
+                    id="security-current-pw"
                     type="password"
+                    autoComplete="current-password"
+                    disabled={securityLoading}
+                    aria-label="Current password"
                     value={currentPw}
                     onChange={(e) => setCurrentPw(e.target.value)}
                     placeholder="Current password"
-                    className="w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg py-1.5 px-3 text-xs"
+                    className="w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg py-1.5 px-3 text-xs disabled:opacity-60"
                   />
                   <input
+                    id="security-new-pw"
                     type="password"
+                    autoComplete="new-password"
+                    disabled={securityLoading}
+                    aria-label="New password"
                     value={newPw}
                     onChange={(e) => setNewPw(e.target.value)}
                     placeholder="New password (8-256 chars)"
-                    className="w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg py-1.5 px-3 text-xs"
+                    className="w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg py-1.5 px-3 text-xs disabled:opacity-60"
                   />
                   <button
                     type="button"
+                    disabled={securityLoading || !currentPw || newPw.length < 8}
                     onClick={async () => {
                       setSecurityErr(null);
                       setSecurityMsg(null);
+                      setSecurityLoading(true);
                       try {
                         await changeUserPassword(currentPw, newPw);
                         setCurrentPw("");
@@ -616,9 +647,11 @@ export const ProfilePanel: React.FC = () => {
                         setSecurityMsg("Password updated and prior sessions revoked.");
                       } catch (e) {
                         setSecurityErr(e instanceof Error ? e.message : "Password change failed.");
+                      } finally {
+                        setSecurityLoading(false);
                       }
                     }}
-                    className="w-full py-2 bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 rounded-lg text-xs font-semibold cursor-pointer"
+                    className="w-full py-2 bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 disabled:opacity-50 rounded-lg text-xs font-semibold cursor-pointer"
                   >
                     Update Password
                   </button>
@@ -626,42 +659,56 @@ export const ProfilePanel: React.FC = () => {
 
                 <button
                   type="button"
+                  disabled={securityLoading}
                   onClick={async () => {
                     setSecurityErr(null);
+                    setSecurityLoading(true);
                     try {
                       await logoutAllSessions();
                     } catch (e) {
                       setSecurityErr(e instanceof Error ? e.message : "Failed to revoke sessions.");
+                    } finally {
+                      setSecurityLoading(false);
                     }
                   }}
-                  className="w-full py-2 border border-zinc-300 dark:border-zinc-700 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                  className="w-full py-2 border border-zinc-300 dark:border-zinc-700 disabled:opacity-50 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
                 >
                   Revoke All Sessions & Sign Out
                 </button>
 
                 <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
-                  <label className="block text-[11px] font-semibold text-red-600 dark:text-red-400">
+                  <label
+                    htmlFor="security-delete-pw"
+                    className="block text-[11px] font-semibold text-red-600 dark:text-red-400"
+                  >
                     Delete Account Permanently
                   </label>
                   <input
+                    id="security-delete-pw"
                     type="password"
+                    autoComplete="current-password"
+                    disabled={securityLoading}
                     value={deletePw}
                     onChange={(e) => setDeletePw(e.target.value)}
                     placeholder="Confirm password to delete account"
-                    className="w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg py-1.5 px-3 text-xs"
+                    className="w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg py-1.5 px-3 text-xs disabled:opacity-60"
                   />
                   <button
                     type="button"
+                    disabled={securityLoading || !deletePw}
                     onClick={async () => {
                       setSecurityErr(null);
+                      setSecurityLoading(true);
                       try {
                         await deleteAccount(deletePw);
                         setDeletePw("");
                       } catch (e) {
                         setSecurityErr(e instanceof Error ? e.message : "Account deletion failed.");
+                      } finally {
+                        setSecurityLoading(false);
                       }
                     }}
-                    className="w-full py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-semibold cursor-pointer"
+                    className="w-full py-2 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold cursor-pointer"
                   >
                     Delete Account
                   </button>
@@ -718,56 +765,53 @@ export const ProfilePanel: React.FC = () => {
             return (
               <div
                 key={voice.id}
-                role="radio"
-                aria-checked={isSelected}
-                tabIndex={0}
-                onClick={selectVoice}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    selectVoice();
-                  }
-                }}
-                className={`group relative p-4 rounded-xl border transition-all cursor-pointer flex items-start gap-3 select-none ${
+                className={`group relative rounded-xl border transition-all flex items-stretch ${
                   isSelected
                     ? "bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-500 text-zinc-900 dark:text-white"
                     : "bg-zinc-50/60 dark:bg-zinc-950/40 border-zinc-200 dark:border-zinc-900 hover:border-zinc-300 dark:hover:border-zinc-800 text-zinc-700 dark:text-zinc-300"
                 }`}
               >
-                {/* Custom radio indicator */}
-                <div className="mt-1 flex-shrink-0">
-                  <div
-                    className={`w-4 h-4 rounded-full border flex items-center justify-center transition-all ${isSelected ? "border-emerald-500 dark:border-emerald-400" : "border-zinc-400 dark:border-zinc-700 group-hover:border-zinc-500"}`}
-                  >
-                    {isSelected && (
-                      <div className="w-2 h-2 rounded-full bg-emerald-500 dark:bg-emerald-400" />
-                    )}
-                  </div>
-                </div>
-
-                {/* Info Text */}
-                <div className="flex-1 min-w-0 pr-8">
-                  <div className="flex items-baseline gap-2 flex-wrap">
-                    <span className="font-bold text-sm text-zinc-900 dark:text-zinc-100">
-                      {voice.name}
-                    </span>
-                    <span className="text-[10px] font-mono text-zinc-600 dark:text-zinc-400 bg-zinc-200/80 dark:bg-zinc-900 px-1.5 py-0.5 rounded">
-                      {voice.techName}
-                    </span>
-                    <span className="text-[9px] font-semibold text-emerald-700 dark:text-emerald-400/90 uppercase tracking-wider font-mono bg-emerald-100 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded">
-                      {voice.accent}
-                    </span>
-                  </div>
-                  <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1.5 leading-relaxed">
-                    {voice.description}
-                  </p>
-                </div>
-
-                {/* Preview Button */}
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
+                  role="radio"
+                  aria-checked={isSelected}
+                  onClick={selectVoice}
+                  className="flex-1 min-w-0 p-4 pr-14 text-left flex items-start gap-3 cursor-pointer select-none rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                >
+                  {/* Custom radio indicator */}
+                  <div className="mt-1 flex-shrink-0">
+                    <div
+                      className={`w-4 h-4 rounded-full border flex items-center justify-center transition-all ${isSelected ? "border-emerald-500 dark:border-emerald-400" : "border-zinc-400 dark:border-zinc-700 group-hover:border-zinc-500"}`}
+                    >
+                      {isSelected && (
+                        <div className="w-2 h-2 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Info Text */}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-baseline gap-2 flex-wrap">
+                      <span className="font-bold text-sm text-zinc-900 dark:text-zinc-100">
+                        {voice.name}
+                      </span>
+                      <span className="text-[10px] font-mono text-zinc-600 dark:text-zinc-400 bg-zinc-200/80 dark:bg-zinc-900 px-1.5 py-0.5 rounded">
+                        {voice.techName}
+                      </span>
+                      <span className="text-[9px] font-semibold text-emerald-700 dark:text-emerald-400/90 uppercase tracking-wider font-mono bg-emerald-100 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded">
+                        {voice.accent}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1.5 leading-relaxed">
+                      {voice.description}
+                    </p>
+                  </div>
+                </button>
+
+                {/* Preview Button (sibling, never nested inside role="radio") */}
+                <button
+                  type="button"
+                  onClick={() => {
                     void handlePreviewVoice(voice.id);
                   }}
                   aria-label={
@@ -775,7 +819,7 @@ export const ProfilePanel: React.FC = () => {
                       ? `Stop ${voice.name} preview`
                       : `Preview ${voice.name} voice`
                   }
-                  className={`absolute right-3.5 top-1/2 -translate-y-1/2 p-2 rounded-full border transition-all ${
+                  className={`absolute right-3.5 top-1/2 -translate-y-1/2 p-2 rounded-full border transition-all cursor-pointer ${
                     isPlaying
                       ? "bg-emerald-500 text-black border-emerald-400 scale-105 shadow-md shadow-emerald-500/20"
                       : isSelected
@@ -820,7 +864,7 @@ export const ProfilePanel: React.FC = () => {
       <div className="bg-white dark:bg-zinc-900/40 border border-zinc-200 dark:border-zinc-900 rounded-2xl p-6 space-y-4 shadow-sm">
         <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-200 border-b border-zinc-200 dark:border-zinc-800 pb-2 flex items-center gap-2">
           <Beaker className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-          <span>CommuteNews Test & Diagnostics Suite</span>
+          <span>CommuteBrief Test & Diagnostics Suite</span>
         </h3>
         <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
           Execute real-time integrated unit tests to verify the offline flow
@@ -829,6 +873,7 @@ export const ProfilePanel: React.FC = () => {
 
         <button
           id="run-tests-btn"
+          type="button"
           onClick={() => void runDiagnostics()}
           disabled={testing}
           className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-200 dark:disabled:bg-zinc-800 disabled:text-zinc-400 dark:disabled:text-zinc-500 text-black font-semibold rounded-lg text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"

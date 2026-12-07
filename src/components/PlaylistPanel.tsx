@@ -114,6 +114,9 @@ export const PlaylistPanel: React.FC = () => {
   // Close modals on Escape key
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.getElementById("shortcuts-dialog")) {
+        return;
+      }
       if (e.key === "Escape") {
         setShowCreateModal(false);
         setShowRenameModal(false);
@@ -134,7 +137,7 @@ export const PlaylistPanel: React.FC = () => {
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPlaylistName.trim()) return;
-    createPlaylist(newPlaylistName.trim(), newPlaylistDesc.trim());
+    void createPlaylist(newPlaylistName.trim(), newPlaylistDesc.trim());
     setNewPlaylistName("");
     setNewPlaylistDesc("");
     setShowCreateModal(false);
@@ -143,7 +146,7 @@ export const PlaylistPanel: React.FC = () => {
   const handleRenameSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activePlaylist || !renameName.trim()) return;
-    updatePlaylistDetails(
+    void updatePlaylistDetails(
       activePlaylist.id,
       renameName.trim(),
       renameDesc.trim(),
@@ -199,7 +202,11 @@ export const PlaylistPanel: React.FC = () => {
     );
 
     if (originalStartIndex !== -1 && originalEndIndex !== -1) {
-      reorderPlaylist(activePlaylistId, originalStartIndex, originalEndIndex);
+      void reorderPlaylist(
+        activePlaylistId,
+        originalStartIndex,
+        originalEndIndex,
+      );
     }
     setDraggedIndex(null);
   };
@@ -227,6 +234,7 @@ export const PlaylistPanel: React.FC = () => {
         </div>
         <button
           id="create-playlist-btn"
+          type="button"
           onClick={() => setShowCreateModal(true)}
           className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-semibold rounded-lg transition-colors cursor-pointer shadow-sm"
         >
@@ -277,6 +285,7 @@ export const PlaylistPanel: React.FC = () => {
                 </p>
                 <button
                   id="create-first-playlist-btn"
+                  type="button"
                   onClick={() => setShowCreateModal(true)}
                   className="mt-4 px-4 py-2 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 text-xs font-semibold rounded-lg transition-colors cursor-pointer border border-zinc-200 dark:border-zinc-700/60"
                 >
@@ -372,7 +381,7 @@ export const PlaylistPanel: React.FC = () => {
                           </div>
                           <button
                             type="button"
-                            onClick={() => playArticle(art.id)}
+                            onClick={() => void playArticle(art.id)}
                             className="p-2 bg-zinc-100 dark:bg-zinc-800 hover:bg-emerald-500 hover:text-black text-zinc-700 dark:text-zinc-200 rounded-lg transition-colors flex-shrink-0 cursor-pointer"
                             title="Play audio summary"
                           >
@@ -394,6 +403,7 @@ export const PlaylistPanel: React.FC = () => {
               <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-900 pb-4">
                 <button
                   id="playlist-back-btn"
+                  type="button"
                   onClick={() => {
                     setActivePlaylistId(null);
                     setSearchQuery("");
@@ -405,6 +415,7 @@ export const PlaylistPanel: React.FC = () => {
                 </button>
                 <button
                   id="delete-playlist-btn"
+                  type="button"
                   onClick={() => setConfirmDeletePlaylist(activePlaylist)}
                   className="p-1.5 text-zinc-400 hover:text-red-600 dark:hover:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/20 transition-all cursor-pointer"
                   title="Delete playlist"
@@ -443,6 +454,7 @@ export const PlaylistPanel: React.FC = () => {
                     {activePlaylist.articleIds.length > 0 && (
                       <button
                         id="play-playlist-btn"
+                        type="button"
                         onClick={handlePlayEntirePlaylist}
                         className="flex items-center gap-1 px-3 py-1 bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold rounded-lg transition-colors cursor-pointer shadow-sm"
                       >
@@ -523,7 +535,7 @@ export const PlaylistPanel: React.FC = () => {
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => playArticle(art.id)}
+                              onClick={() => void playArticle(art.id)}
                               className="p-1.5 bg-zinc-100 dark:bg-zinc-800 hover:bg-emerald-500 hover:text-black text-zinc-700 dark:text-zinc-300 rounded-lg transition-colors cursor-pointer"
                               title="Play now"
                               aria-label={`Play ${art.title}`}
@@ -533,7 +545,7 @@ export const PlaylistPanel: React.FC = () => {
                             <button
                               type="button"
                               onClick={() =>
-                                removeArticleFromPlaylist(
+                                void removeArticleFromPlaylist(
                                   activePlaylist.id,
                                   art.id,
                                 )
@@ -580,7 +592,7 @@ export const PlaylistPanel: React.FC = () => {
                           <button
                             type="button"
                             onClick={() =>
-                              addArticleToPlaylist(activePlaylist.id, art.id)
+                              void addArticleToPlaylist(activePlaylist.id, art.id)
                             }
                             className="p-1 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded-lg transition-all cursor-pointer"
                             title="Add to playlist"
@@ -613,6 +625,7 @@ export const PlaylistPanel: React.FC = () => {
             >
               <button
                 id="modal-close-btn"
+                type="button"
                 onClick={() => setShowCreateModal(false)}
                 className="absolute top-4 right-4 p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-white rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
                 aria-label="Close dialog"
@@ -702,6 +715,7 @@ export const PlaylistPanel: React.FC = () => {
             >
               <button
                 id="rename-modal-close-btn"
+                type="button"
                 onClick={() => setShowRenameModal(false)}
                 className="absolute top-4 right-4 p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-white rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
                 aria-label="Close dialog"

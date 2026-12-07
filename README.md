@@ -62,7 +62,7 @@ CommuteBrief turns news searches, web articles, and pasted text into short audio
 **Prerequisites:** Node.js 22 or newer and npm (the only supported package manager).
 
 ```bash
-git clone [https://github.com/darshil0/commute-news-audio-ai.git](https://github.com/darshil0/commute-news-audio-ai.git)
+git clone https://github.com/darshil0/commute-news-audio-ai.git
 cd commute-news-audio-ai
 npm ci
 cp .env.example .env        # then set GEMINI_API_KEY in .env
@@ -104,7 +104,7 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 | `ALLOWED_FETCH_PORTS` | `80,443` | Outbound ports allowed for URL extraction. |
 | `GEMINI_TEXT_MODEL` | `gemini-4-hydrogen` | Text model. See the lifecycle note below. |
 | `GEMINI_TTS_MODEL` | `gemini-3.8-flash-lite-tts` | TTS model. |
-| `GEMINI_THINKING_LEVEL` | `low` | Thinking level applied to summarize and search calls. Accepted values depend on the model; see `src/config` for the validated list. |
+| `GEMINI_THINKING_LEVEL` | `low` | Thinking level applied to summarize and search calls. Case-insensitive (`LOW`, `MEDIUM`, `HIGH`, or `XHIGH` on `gemini-4-neon`/`gemini-4-hydrogen`; `MINIMAL` upgrades to `LOW` on `gemini-4-*`). Validated by `sanitizeThinkingLevelForModel` in `server.ts`. |
 | `GLOBAL_RATE_LIMIT_PER_MIN` | `60` | Global per-IP limit per minute. |
 | `AI_ROUTE_LIMIT_PER_MIN` | `15` | Per-IP AI route limit per minute. |
 | `AI_USER_LIMIT_PER_MIN` / `AI_USER_LIMIT_PER_DAY` | `10` / `200` | Per-user AI quotas. |
@@ -125,7 +125,7 @@ The full contract (schemas, error codes, limits) is in [`specs/SYSTEM_SPEC.md`](
 
 | Method | Path | Auth | Description |
 | :----- | :--- | :--- | :---------- |
-| `GET` | `/healthz` | None | Returns 200 only if `DATA_DIR` is writable and `TOKEN_SECRET` is set. |
+| `GET` | `/healthz` | None | Returns `200` when `storage.checkHealth()` succeeds (`DATA_DIR` readable/writable), or `503` when unavailable. |
 | `POST` | `/api/auth/register` | None (rate-limited) | Create an account and receive a token. |
 | `POST` | `/api/auth/login` | None (rate-limited) | Authenticate and receive a token. |
 | `POST` | `/api/auth/change-password` | Bearer | Verify the current password, set a new one, invalidate old tokens, and return a new token. |
@@ -177,7 +177,7 @@ Error bodies have the form `{ error, code, requestId }`. 5xx responses never inc
 ### Sync behavior
 
 - Each snapshot has a revision. Clients send `baseRev` on save. On `409`, the client merges using the existing tombstone rules and retries once.
-- Deletion tombstones older than 90 days are dropped, and at most 1000 are kept per list. A device offline for longer than 90 days may not receive older deletions.
+- Deletion tombstones older than 90 days are dropped, and at most 1000 are kept per list on both client and server (`pruneSyncTombstones`). A device offline for longer than 90 days may not receive older deletions.
 - Only validated fields are stored. Unknown fields are discarded.
 
 ---
@@ -238,7 +238,7 @@ Production needs `GEMINI_API_KEY` and a 32+ character `TOKEN_SECRET`, from `.env
 | Tests | `npm test` | Unit tests and Express integration suite |
 | Build | `npm run build` | Web and server bundles |
 | Secret scan | `npm run check:secrets` | Fails if `dist/` contains `GEMINI_API_KEY` or an `AIza…` key pattern |
-| Audit | `npm audit --omit=dev --audit-level=high` | Fails on high or critical production dependency vulnerabilities |
+| Audit | `npm audit --audit-level=high` | Fails on high or critical dependency vulnerabilities (both full and `--omit=dev` trees are audited) |
 | Smoke test | production smoke script | In a clean directory with production dependencies only, confirms the server refuses to start without `TOKEN_SECRET`, then starts with one and serves `/healthz` and the index page |
 
 ---
@@ -249,7 +249,7 @@ This project follows Spec-Driven Development: the specs are the source of truth.
 
 | Document | Description |
 | :------- | :---------- |
-| [`AGENTS.md`](./AGENTS.md) | SDD rules, ambiguity protocol (`[NEEDS CLARIFICATION]`), system rules |
+| [`AGENTS.md`](./AGENTS.md) | SDD rules, ambiguity protocol (`[NEEDS-CLARIFICATION]`), system rules |
 | [`specs/SYSTEM_SPEC.md`](./specs/SYSTEM_SPEC.md) | Endpoints, schemas, error codes, auth, acceptance criteria |
 | [`specs/IMPLEMENTATION_PLAN.md`](./specs/IMPLEMENTATION_PLAN.md) | Architecture mapping, roadmap, defect catalog (ID, status, test) |
 | [`specs/VALIDATION_CHECKLIST.md`](./specs/VALIDATION_CHECKLIST.md) | Verification and QA protocol |
@@ -271,9 +271,9 @@ CommuteBrief is licensed under the [MIT License](./LICENSE).
 Files that originate from the Google AI Studio template carry `SPDX-License-Identifier: Apache-2.0` headers. These headers are preserved on purpose and apply to those files only. Everything else is MIT. To list the affected files:
 
 ```bash
-git grep -l "SPDX-License-Identifier: Apache-2.0"
+grep -rnl --exclude="*.md" "SPDX-License-Identifier: Apache-2.0" . --exclude-dir=node_modules --exclude-dir=dist
 ```
 
-Affected files at the time of writing: `server.ts` (add the others from the command output above).
+Affected files: `scripts/check_bundle_secrets.ts`, `scripts/sit_verify.ts`, `server.ts`, `src/App.tsx`, `src/components/HomeDashboard.tsx`, `src/components/IntakePanel.tsx`, `src/components/PlaylistPanel.tsx`, `src/components/PodcastPlayer.tsx`, `src/components/ProfilePanel.tsx`, `src/components/QueuePanel.tsx`, `src/context/AppContext.tsx`, `src/hooks/useKeyboardShortcuts.ts`, `src/lib/api.ts`, `src/lib/db.ts`, `src/main.tsx`, `src/types.ts`, `src/utils/search.test.ts`, `src/utils/search.ts`.
 
 A maintainer should confirm the intended licensing of these files. This note is informational and not legal advice.

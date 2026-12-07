@@ -19,10 +19,20 @@ import {
   Download,
   X,
   RefreshCw,
+  ExternalLink,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { Article, PlaybackProgress } from "../types";
 import { searchAndFilterArticles } from "../utils/search";
+
+function isSafeHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 type InProgressItem = {
   art: Article;
@@ -75,6 +85,9 @@ export const HomeDashboard: React.FC = () => {
   useEffect(() => {
     if (!confirmDeleteArticle) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.getElementById("shortcuts-dialog")) {
+        return;
+      }
       if (e.key === "Escape") setConfirmDeleteArticle(null);
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -188,7 +201,7 @@ export const HomeDashboard: React.FC = () => {
 
   const handlePlay = useCallback(
     (articleId: string) => {
-      playArticle(articleId);
+      void playArticle(articleId);
     },
     [playArticle],
   );
@@ -262,6 +275,7 @@ export const HomeDashboard: React.FC = () => {
               Commuter Feed
             </h1>
             <button
+              type="button"
               onClick={() => void executeRefresh()}
               disabled={isRefreshing}
               title="Refresh feed"
@@ -512,9 +526,30 @@ export const HomeDashboard: React.FC = () => {
                       </h4>
 
                       {art.source === "grounded" && (
-                        <p className="mt-1 inline-flex items-center gap-1 rounded bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800/70 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">
-                          Summarized from web search, not from the page itself
-                        </p>
+                        <div className="mt-1 space-y-1">
+                          <p className="inline-flex items-center gap-1 rounded bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800/70 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">
+                            Summarized from web search, not from the page itself
+                          </p>
+                          {art.sources && art.sources.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {art.sources
+                                .filter((src) => isSafeHttpUrl(src.url))
+                                .slice(0, 3)
+                                .map((src, idx) => (
+                                  <a
+                                    key={idx}
+                                    href={src.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 rounded bg-zinc-100 dark:bg-zinc-800/70 hover:bg-zinc-200 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-700/50 px-1.5 py-0.5 text-[10px] text-zinc-600 dark:text-zinc-300 hover:text-emerald-600 dark:hover:text-emerald-400 max-w-[180px] truncate"
+                                  >
+                                    <span className="truncate">{src.title}</span>
+                                    <ExternalLink className="w-2.5 h-2.5 flex-shrink-0" />
+                                  </a>
+                                ))}
+                            </div>
+                          )}
+                        </div>
                       )}
 
                       <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1 line-clamp-2 leading-relaxed">
@@ -582,7 +617,7 @@ export const HomeDashboard: React.FC = () => {
                     <button
                       type="button"
                       id={`bookmark-toggle-${art.id}`}
-                      onClick={() => toggleSaveArticle(art.id)}
+                      onClick={() => void toggleSaveArticle(art.id)}
                       aria-pressed={art.isSaved}
                       aria-label={
                         art.isSaved

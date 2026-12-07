@@ -4,6 +4,39 @@ This document records the end-to-end repository audits, quality verifications, v
 
 ---
 
+## [Audit Log - 2026-12-06] (Lockfile Restoration, Server/Client Remediation, Extended SIT & Doc Reconciliation - v2.0.0)
+
+### 👨‍💻 Auditing Engineer
+- **Agent**: AI Studio Coding Agent
+
+### 🔍 Context & Scope
+- **Task**: Resolve remaining build/lockfile, backend AI/sync, frontend state/playback/a11y, SIT coverage, and documentation issues (`DEF-45` through `DEF-50`) without regressing existing `v2.0.0` security or offline-first behavior.
+- **Repository**: CommuteBrief / CommuteNews full-stack SPA.
+
+### 📊 Metric & Status Summary
+- **Files Modified / Added**:
+  - `package.json`, `package-lock.json` (removed stale `bun.lock`, added `engines.node >= 22`, wired `cross-env` and recursive test globs)
+  - `server.ts` (added `sanitizeThinkingLevelForModel`, validated `finalUrl` `documentURI`/`baseURI` context in `extractReadableArticle`, and server-side `pruneSyncTombstones` in `POST /api/sync/save`)
+  - `index.html` (removed template `bolt.new` `og:image`/`twitter:image` tags), `.env.example` (documented valid `GEMINI_THINKING_LEVEL` values)
+  - `src/context/AppContext.tsx` (loaded persisted `syncRev`, stopped playback and cleaned cached `<audio>`/queue entries when remote tombstones delete tracks, synced `progressRef.current`, reset completed cached audio `currentTime`, persisted grounded `sources`)
+  - `src/components/IntakePanel.tsx`, `src/components/HomeDashboard.tsx`, `src/components/ProfilePanel.tsx`, `src/App.tsx`, `src/components/PlaylistPanel.tsx`, `src/components/PodcastPlayer.tsx`, `src/components/QueuePanel.tsx` (`401`-scoped sign-in nudge, anonymous grounded fallback support, grounded citations display, non-nested voice card buttons, loading/length/label guards, `CommuteBrief` branding, `#shortcuts-dialog` Escape priority, `type="button"` / `void` cleanups)
+  - `scripts/sit_verify.ts` (added assertions for `sanitizeThinkingLevelForModel`, `pruneSyncTombstones`, `/api/auth/change-password`, `/api/auth/logout-all`, `DELETE /api/auth/account`, `ALLOW_ANON_AI=true` + anonymous `429` quotas, and `/healthz` `503`)
+  - `README.md`, `CHANGELOG.md`, `specs/SYSTEM_SPEC.md`, `specs/IMPLEMENTATION_PLAN.md`, `specs/VALIDATION_CHECKLIST.md`, `walkthrough.md`, `.bolt/memory.md`, `HANDOFF_LOG.md`
+- **Type Checking (`npm run lint`)**: PASSED (`tsc --noEmit`, 0 errors).
+- **Unit & Server SIT Suite (`npm test`)**: PASSED (`src/utils/search.test.ts` 17/17 + expanded `scripts/sit_verify.ts`).
+- **Production Build (`npm run build`)**: PASSED (`dist/` web bundle + `dist/server.cjs`).
+- **Bundle Secret Scan (`npm run check:secrets`)**: PASSED (`0 secrets/env leaks found in dist/`).
+- **Dependency Audit (`npm audit --audit-level=high` & `--omit=dev`)**: PASSED (`0 vulnerabilities`).
+- **Clean-Directory Production Smoke Test**: PASSED (`dist/server.cjs` fails fast when `TOKEN_SECRET` is missing, and serves HTTP `200` on `/healthz` and SPA HTML on `/` once configured).
+
+### 🏁 Handoff Status
+- **Current State**: All code, test, lockfile, security, and documentation issues resolved and verified.
+- **Open `[NEEDS-CLARIFICATION]` Items**:
+  1. `LICENSE` / `README.md` declare MIT License whereas TypeScript source headers carry `SPDX-License-Identifier: Apache-2.0` (`package.json` omits `"license"`).
+  2. Package/metadata identifiers (`commutenews` / `CommuteNews`) vs. user-facing branding (`CommuteBrief`).
+
+---
+
 ## [Audit Log - 2026-12-06] (Documentation Alignment & SDD Parity - v2.0.0)
 
 ### 👨‍💻 Auditing Engineer

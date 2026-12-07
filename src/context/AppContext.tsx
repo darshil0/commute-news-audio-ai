@@ -52,6 +52,7 @@ interface AppContextProps {
     category: string,
     summary: string,
     sourceUrl?: string,
+    sources?: readonly { readonly title: string; readonly url: string }[],
   ) => Promise<Article>;
   deleteArticle: (id: string) => Promise<void>;
   downloadArticleAudio: (id: string) => Promise<void>;
@@ -108,6 +109,18 @@ function clearAllCachedAudioElements(): void {
     audioElementsCache[id].pause();
     audioElementsCache[id].src = "";
     delete audioElementsCache[id];
+  }
+}
+
+function sanitizeSafeHttpUrl(rawUrl?: string): string | undefined {
+  if (!rawUrl) return undefined;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.href
+      : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -188,6 +201,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const isOnlineRef = useRef(isOnline);
   const syncInFlightRef = useRef(false);
   const pendingSyncRef = useRef(false);
+  const syncRevRef = useRef<number>(0);
   const deletedArticlesRef = useRef<Map<string, string>>(new Map());
   const deletedPlaylistsRef = useRef<Map<string, string>>(new Map());
   const localPrefsDirtyRef = useRef(false);
@@ -353,6 +367,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
             await localDB.deleteProgress(localArt.id);
             if (audioElementsCache[localArt.id]) {
               audioElementsCache[localArt.id].pause();
+              audioElementsCache[localArt.id].src = "";
               delete audioElementsCache[localArt.id];
             }
           } else {
@@ -478,6 +493,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         setArticles(mergedArticles);
         setPlaylists(mergedPlaylists);
         setProgress(mergedProgress);
+
+        const activeId = playbackStateRef.current.currentArticleId;
+        const activeDeleted = Boolean(
+          activeId && !mergedArticles.some((a) => a.id === activeId),
+        );
+        if (activeDeleted) {
+          if (currentAudioRef.current) {
+            currentAudioRef.current.pause();
+            currentAudioRef.current = null;
+          }
+          if (currentSpeechUtteranceRef.current) {
+            currentSpeechUtteranceRef.current.onend = null;
+            currentSpeechUtteranceRef.current.onerror = null;
+            currentSpeechUtteranceRef.current = null;
+          }
+          activeSpeechArticleRef.current = null;
+          if (typeof window !== "undefined" && "speechSynthesis" in window) {
+            window.speechSynthesis.cancel();
+          }
+          isSpeechSynthesisActiveRef.current = false;
+          if (audioProgressIntervalRef.current) {
+            clearInterval(audioProgressIntervalRef.current);
+            audioProgressIntervalRef.current = null;
+          }
+        }
+        const survivingIds = new Set(mergedArticles.map((a) => a.id));
+        const nextQueue = playbackStateRef.current.queue.filter(
+          (id) => !deletedArticlesRef.current.has(id) && survivingIds.has(id),
+        );
+        if (
+          activeDeleted ||
+          nextQueue.length !== playbackStateRef.current.queue.length
+        ) {
+          const nextPlaybackState: PlaybackState = {
+            ...playbackStateRef.current,
+            queue: nextQueue,
+            currentArticleId: activeDeleted
+              ? null
+              : playbackStateRef.current.currentArticleId,
+            isPlaying: activeDeleted ? false : playbackStateRef.current.isPlaying,
+          };
+          playbackStateRef.current = nextPlaybackState;
+          setPlaybackState(nextPlaybackState);
+          void localDB.saveQueue(nextQueue);
+        }
       };
 
       if (remote.status === "ok") {
@@ -499,6 +559,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         };
       };
 
+      const persistedSyncRev = await localDB.getSyncRev();
+      syncRevRef.current = persistedSyncRev;
       let baseRev = remote.status === "ok" ? remote.rev : 0;
       const initialPayload = await buildSyncPayload();
       let saved;
@@ -533,6 +595,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       }
 
+      syncRevRef.current = saved.rev;
       await localDB.saveSyncRev(saved.rev);
       localPrefsDirtyRef.current = false;
       synced = true;
@@ -601,13 +664,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           dbProgress,
           dbQueue,
           dbTombstones,
+          dbSyncRev,
         ] = await Promise.all([
           localDB.getArticles(),
           localDB.getPlaylists(),
           localDB.getProgress(),
           localDB.getQueue(),
           localDB.getTombstones(),
+          localDB.getSyncRev(),
         ]);
+        syncRevRef.current = dbSyncRev;
 
         deletedArticlesRef.current = new Map(
           dbTombstones.deletedArticles.map((t) => [t.id, t.deletedAt]),
@@ -735,6 +801,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       deletedArticlesRef.current.clear();
       deletedPlaylistsRef.current.clear();
       localPrefsDirtyRef.current = false;
+      syncRevRef.current = 0;
       articlesRef.current = [];
       playlistsRef.current = [];
       progressRef.current = [];
@@ -875,6 +942,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       await logoutUser();
       deletedArticlesRef.current.clear();
       deletedPlaylistsRef.current.clear();
+      syncRevRef.current = 0;
       articlesRef.current = [];
       playlistsRef.current = [];
       progressRef.current = [];
@@ -989,17 +1057,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       category: string,
       summary: string,
       sourceUrl?: string,
+      sources?: readonly { readonly title: string; readonly url: string }[],
     ): Promise<Article> => {
       setIsLoading(true);
       try {
         const nowIso = new Date().toISOString();
+        const safeSources = (sources ?? [])
+          .map((src) => {
+            const safeSrcUrl = sanitizeSafeHttpUrl(src.url);
+            return safeSrcUrl
+              ? { title: src.title || safeSrcUrl, url: safeSrcUrl }
+              : null;
+          })
+          .filter(
+            (src): src is { title: string; url: string } => src !== null,
+          );
+        const safePrimaryUrl =
+          sanitizeSafeHttpUrl(sourceUrl) ?? safeSources[0]?.url;
+
         const newArticle: Article = {
           id: `art-${crypto.randomUUID()}`,
           title: title || "Grounded News Brief",
           summary,
           category: category || "News Search",
           tags: ["Search Grounding", "Live News"],
-          url: sourceUrl,
+          url: safePrimaryUrl,
+          source: "grounded",
+          sources: safeSources.length > 0 ? safeSources : undefined,
           voiceName: preferencesRef.current.voiceName,
           isDownloaded: false,
           isSaved: true,
@@ -1341,7 +1425,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
         setProgress((prev) => {
           const filtered = prev.filter((p) => p.articleId !== id);
-          return [...filtered, newProg];
+          const nextProgress = [...filtered, newProg];
+          progressRef.current = nextProgress;
+          return nextProgress;
         });
 
         void localDB.saveProgress(newProg);
@@ -1662,6 +1748,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         const prog = progressRef.current.find((p) => p.articleId === id);
         if (prog && !prog.completed && prog.position > 0) {
           audioObj.currentTime = prog.position;
+        } else {
+          audioObj.currentTime = 0;
         }
 
         await audioObj.play();

@@ -16,11 +16,11 @@
 
 ## Decisions, constraints & rationale
 
-- Server stack: Express 4 with `helmet` (CSP & security headers), `zod` (schema validation), `@mozilla/readability` + `linkedom` (HTML extraction + `<source_text>` isolation), PBKDF2-SHA256 (600k iterations), HMAC-SHA256 v1 tokens (`tokenVersion` revocation), and `FileStorageBackend` under `DATA_DIR` (single-node).
-- Sync flow: client IndexedDB (`CommuteNewsDB`) stores articles, playlists, progress, `syncRev`, and 90-day / 1,000-entry tombstones; server stores `{ rev, updatedAt, data }` envelopes and rejects stale writes with `409 SYNC_CONFLICT` for client merge-and-retry.
-- Verification workflow: `npm run lint` → `npm test` (17 unit tests + Express SIT suite) → `npm run build` → `npm run check:secrets` → `npm audit --audit-level=high` → CI production smoke check.
+- Server stack: Express 4 with `helmet` (CSP & security headers), `zod` (schema validation), `@mozilla/readability` + `linkedom` (HTML extraction with validated `documentURI`/`baseURI` + `<source_text>` isolation), `sanitizeThinkingLevelForModel`, PBKDF2-SHA256 (600k iterations), HMAC-SHA256 v1 tokens (`tokenVersion` revocation), and `FileStorageBackend` under `DATA_DIR` (single-node).
+- Sync flow: client IndexedDB (`CommuteNewsDB`) stores articles, playlists, progress, `syncRev`, and 90-day / 1,000-entry tombstones; server stores `{ rev, updatedAt, data }` envelopes, enforces `pruneSyncTombstones` on save, and rejects stale writes with `409 SYNC_CONFLICT` for client merge-and-retry.
+- Verification workflow: `npm run lint` → `npm test` (17 `src/utils/search.test.ts` unit tests + expanded `scripts/sit_verify.ts` SIT suite) → `npm run build` → `npm run check:secrets` → `npm audit --audit-level=high` (`package-lock.json`) → clean-directory production smoke check.
 
 ## Open questions & ambiguities
 
-- **`[NEEDS-CLARIFICATION]`**: Root `LICENSE` and `README.md` declare MIT License, whereas source files carry `SPDX-License-Identifier: Apache-2.0` headers (`package.json` has no `license` field).
+- **`[NEEDS-CLARIFICATION]`**: Root `LICENSE` and `README.md` declare MIT License, whereas TypeScript/JS code files carry `SPDX-License-Identifier: Apache-2.0` headers (`package.json` has no `license` field).
 - **`[NEEDS-CLARIFICATION]`**: Canonical package/metadata identifier (`commutenews` / `CommuteNews`) vs. user-facing product name (`CommuteBrief`).

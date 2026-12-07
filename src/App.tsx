@@ -194,7 +194,7 @@ function CommuteAppContent() {
           </div>
           <div>
             <h1 className="text-base font-bold tracking-tight font-sans flex items-center gap-1.5">
-              <span>CommuteNews</span>
+              <span>CommuteBrief</span>
               <span className="text-[10px] font-mono bg-emerald-500/10 text-emerald-500 px-1.5 py-0.5 rounded font-medium">
                 AUDIO AI
               </span>

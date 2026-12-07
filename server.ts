@@ -128,6 +128,35 @@ function parseThinkingLevel(raw?: string): ThinkingLevel {
   }
 }
 
+export function sanitizeThinkingLevelForModel(
+  level: ThinkingLevel,
+  model: string,
+  nodeEnv = "",
+): ThinkingLevel {
+  const normalizedModel = model.trim().toLowerCase();
+  if (normalizedModel.startsWith("gemini-4-") && level === ThinkingLevel.MINIMAL) {
+    if (nodeEnv !== "test") {
+      console.warn(
+        `[Env Warning] GEMINI_THINKING_LEVEL=MINIMAL is unsupported on '${model}'; upgrading to LOW.`,
+      );
+    }
+    return ThinkingLevel.LOW;
+  }
+  if (
+    level === ThinkingLevel.XHIGH &&
+    normalizedModel !== "gemini-4-neon" &&
+    normalizedModel !== "gemini-4-hydrogen"
+  ) {
+    if (nodeEnv !== "test") {
+      console.warn(
+        `[Env Warning] GEMINI_THINKING_LEVEL=XHIGH is only supported on gemini-4-neon and gemini-4-hydrogen (not '${model}'); clamping to HIGH.`,
+      );
+    }
+    return ThinkingLevel.HIGH;
+  }
+  return level;
+}
+
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
   if (raw === undefined || raw.trim() === "") return fallback;
   const parsed = Number.parseInt(raw, 10);
@@ -197,6 +226,9 @@ function resolveAppConfig(options: CreateAppOptions = {}): AppConfig {
     .map((p) => Number.parseInt(p.trim(), 10))
     .filter((p) => Number.isInteger(p) && p > 0 && p <= 65535);
 
+  const geminiTextModel =
+    process.env.GEMINI_TEXT_MODEL?.trim() || DEFAULT_TEXT_MODEL;
+
   return {
     port: Number(process.env.PORT) || 3000,
     nodeEnv,
@@ -204,10 +236,13 @@ function resolveAppConfig(options: CreateAppOptions = {}): AppConfig {
     usersFile: path.join(dataDir, "users.json"),
     tokenSecret,
     geminiApiKey,
-    geminiTextModel:
-      process.env.GEMINI_TEXT_MODEL?.trim() || DEFAULT_TEXT_MODEL,
+    geminiTextModel,
     geminiTtsModel: process.env.GEMINI_TTS_MODEL?.trim() || DEFAULT_TTS_MODEL,
-    geminiThinkingLevel: parseThinkingLevel(process.env.GEMINI_THINKING_LEVEL),
+    geminiThinkingLevel: sanitizeThinkingLevelForModel(
+      parseThinkingLevel(process.env.GEMINI_THINKING_LEVEL),
+      geminiTextModel,
+      nodeEnv,
+    ),
     trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
     globalRateLimitPerMin: parsePositiveInt(
       process.env.GLOBAL_RATE_LIMIT_PER_MIN,
@@ -790,6 +825,7 @@ function wrapSourceText(untrustedText: string): string {
 function extractReadableArticle(
   rawBody: string,
   contentType: string,
+  pageUrl?: string,
 ): { title?: string; byline?: string; textContent: string } {
   const cleaned = stripControlChars(rawBody);
   if (contentType === "text/plain") {
@@ -799,6 +835,20 @@ function extractReadableArticle(
 
   try {
     const { document } = parseHTML(cleaned);
+    if (pageUrl && isSafeHttpUrlString(pageUrl)) {
+      try {
+        Object.defineProperty(document, "documentURI", {
+          value: pageUrl,
+          configurable: true,
+        });
+        Object.defineProperty(document, "baseURI", {
+          value: pageUrl,
+          configurable: true,
+        });
+      } catch {
+        // Ignore if linked DOM properties cannot be redefined
+      }
+    }
     const reader = new Readability(document);
     const parsed = reader.parse();
     const articleText = stripControlChars(parsed?.textContent ?? "")
@@ -1311,6 +1361,37 @@ const TombstoneSchema = z.object({
   id: z.string().min(1).max(128),
   deletedAt: IsoDateSchema,
 });
+
+export type SyncTombstone = {
+  id: string;
+  deletedAt: string;
+};
+
+const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const TOMBSTONE_MAX_ENTRIES = 1000;
+
+export function pruneSyncTombstones(
+  tombstones: readonly SyncTombstone[] | undefined,
+  nowMs: number = Date.now(),
+): SyncTombstone[] {
+  if (!tombstones || tombstones.length === 0) return [];
+  const cutoffMs = nowMs - TOMBSTONE_TTL_MS;
+  const newestById = new Map<string, { item: SyncTombstone; ts: number }>();
+
+  for (const entry of tombstones) {
+    const ts = Date.parse(entry.deletedAt);
+    if (!Number.isFinite(ts) || ts < cutoffMs) continue;
+    const prev = newestById.get(entry.id);
+    if (!prev || ts > prev.ts) {
+      newestById.set(entry.id, { item: entry, ts });
+    }
+  }
+
+  return Array.from(newestById.values())
+    .sort((a, b) => b.ts - a.ts)
+    .slice(0, TOMBSTONE_MAX_ENTRIES)
+    .map((entry) => entry.item);
+}
 
 export const SyncDataSchema = z.object({
   articles: z.array(SyncArticleSchema).max(2000),
@@ -2468,7 +2549,17 @@ export async function createApp(
       }
 
       const username = req.username;
-      const { baseRev, data } = parsedBody.data;
+      const { baseRev, data: rawData } = parsedBody.data;
+      const nowMs = Date.now();
+      const data: ValidatedSyncData = {
+        ...rawData,
+        ...(rawData.deletedArticles !== undefined
+          ? { deletedArticles: pruneSyncTombstones(rawData.deletedArticles, nowMs) }
+          : {}),
+        ...(rawData.deletedPlaylists !== undefined
+          ? { deletedPlaylists: pruneSyncTombstones(rawData.deletedPlaylists, nowMs) }
+          : {}),
+      };
 
       const outcome = await withUserSyncLock(username, async () => {
         const existing = await storage.readUserSync(username);
@@ -2600,7 +2691,11 @@ export async function createApp(
           parsedUrl,
           config.allowedFetchPorts,
         );
-        const extracted = extractReadableArticle(fetched.body, fetched.contentType);
+        const extracted = extractReadableArticle(
+          fetched.body,
+          fetched.contentType,
+          fetched.finalUrl,
+        );
         if (extracted.textContent.trim().length > 0) {
           readable = extracted;
         }

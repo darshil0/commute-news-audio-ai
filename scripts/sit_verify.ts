@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { AddressInfo } from "node:net";
 
+import { ThinkingLevel } from "@google/genai";
 import { searchAndFilterArticles, scoreArticle, tokenize } from "../src/utils/search";
 import { buildAudioDataUrl } from "../src/lib/api";
 import {
@@ -17,6 +18,12 @@ import {
   resolveShortcutAction,
 } from "../src/hooks/useKeyboardShortcuts";
 import { Article } from "../src/types";
+import {
+  createApp,
+  pruneSyncTombstones,
+  sanitizeThinkingLevelForModel,
+  type StorageBackend,
+} from "../server";
 
 async function runUnitTests() {
   // 1. Search utility tests
@@ -233,6 +240,50 @@ async function runUnitTests() {
     }),
     null,
   );
+
+  // 4. Thinking-level sanitization for Gemini model compatibility
+  assert.equal(
+    sanitizeThinkingLevelForModel(ThinkingLevel.MINIMAL, "gemini-4-hydrogen", "test"),
+    ThinkingLevel.LOW,
+  );
+  assert.equal(
+    sanitizeThinkingLevelForModel(ThinkingLevel.XHIGH, "gemini-4-argon", "test"),
+    ThinkingLevel.HIGH,
+  );
+  assert.equal(
+    sanitizeThinkingLevelForModel(ThinkingLevel.XHIGH, "gemini-3-flash", "test"),
+    ThinkingLevel.HIGH,
+  );
+  assert.equal(
+    sanitizeThinkingLevelForModel(ThinkingLevel.XHIGH, "gemini-4-neon", "test"),
+    ThinkingLevel.XHIGH,
+  );
+  assert.equal(
+    sanitizeThinkingLevelForModel(ThinkingLevel.XHIGH, "gemini-4-hydrogen", "test"),
+    ThinkingLevel.XHIGH,
+  );
+
+  // 5. Sync tombstone pruning (90-day TTL, deduplication keeping newest, 1000-entry cap)
+  const fixedNow = Date.parse("2026-12-06T00:00:00.000Z");
+  const ninetyOneDaysAgo = new Date(fixedNow - 91 * 24 * 60 * 60 * 1000).toISOString();
+  const thirtySecondsAgo = new Date(fixedNow - 30 * 1000).toISOString();
+  const twoDaysAgo = new Date(fixedNow - 2 * 24 * 60 * 60 * 1000).toISOString();
+  const bulkTombstones = [
+    { id: "expired-old", deletedAt: ninetyOneDaysAgo },
+    { id: "dup-id", deletedAt: twoDaysAgo },
+    { id: "dup-id", deletedAt: thirtySecondsAgo },
+    ...Array.from({ length: 1005 }, (_, i) => ({
+      id: `bulk-${i}`,
+      deletedAt: new Date(fixedNow - (i + 1) * 60 * 1000).toISOString(),
+    })),
+  ];
+  const pruned = pruneSyncTombstones(bulkTombstones, fixedNow);
+  assert.equal(pruned.length, 1000);
+  assert.equal(pruned.some((t) => t.id === "expired-old"), false);
+  const dupEntries = pruned.filter((t) => t.id === "dup-id");
+  assert.equal(dupEntries.length, 1);
+  assert.equal(dupEntries[0].deletedAt, thirtySecondsAgo);
+  assert.ok(Date.parse(pruned[0].deletedAt) >= Date.parse(pruned[pruned.length - 1].deletedAt));
 }
 
 async function runServerSitTests() {
@@ -249,7 +300,6 @@ async function runServerSitTests() {
   let closeApp: (() => Promise<void>) | null = null;
 
   try {
-    const { createApp } = await import("../server");
     const created = await createApp({ dataDir: path.join(tmpDir, "data") });
     const app = created.app;
     closeApp = created.close;
@@ -535,6 +585,148 @@ async function runServerSitTests() {
       body: JSON.stringify({ text: "Hello world", voiceName: "Zephyr", speed: 5 }),
     });
     assert.equal(badSpeedTts.status, 400);
+
+    // 8. Sync tombstone pruning & cap enforcement via POST /api/sync/save
+    const nowMs = Date.now();
+    const expiredTombstone = {
+      id: "stale-tombstone-95d",
+      deletedAt: new Date(nowMs - 95 * 24 * 60 * 60 * 1000).toISOString(),
+    };
+    const validTombstones = Array.from({ length: 1005 }, (_, i) => ({
+      id: `art-del-${i}`,
+      deletedAt: new Date(nowMs - i * 1000).toISOString(),
+    }));
+    const saveTombstones = await fetch(`${baseUrl}/api/sync/save`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${loginBody.token}`,
+      },
+      body: JSON.stringify({
+        baseRev: 1,
+        data: {
+          ...samplePayload,
+          deletedArticles: [expiredTombstone, ...validTombstones],
+          deletedPlaylists: [expiredTombstone],
+        },
+      }),
+    });
+    assert.equal(saveTombstones.status, 200);
+
+    const getTombstones = await fetch(`${baseUrl}/api/sync/get`, {
+      headers: { Authorization: `Bearer ${loginBody.token}` },
+    });
+    assert.equal(getTombstones.status, 200);
+    const getTombstonesJson = (await getTombstones.json()) as {
+      rev: number;
+      data: {
+        deletedArticles?: Array<{ id: string; deletedAt: string }>;
+        deletedPlaylists?: Array<{ id: string; deletedAt: string }>;
+      };
+    };
+    assert.equal(getTombstonesJson.rev, 2);
+    assert.equal(getTombstonesJson.data.deletedArticles?.length, 1000);
+    assert.equal(
+      getTombstonesJson.data.deletedArticles?.some((t) => t.id === "stale-tombstone-95d"),
+      false,
+    );
+    assert.equal(getTombstonesJson.data.deletedArticles?.[0]?.id, "art-del-0");
+    assert.equal(getTombstonesJson.data.deletedPlaylists?.length, 0);
+
+    // 9. Account lifecycle: change-password, logout-all, and account deletion
+    const changePwRes = await fetch(`${baseUrl}/api/auth/change-password`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${loginBody.token}`,
+      },
+      body: JSON.stringify({
+        currentPassword: "SecurePassword!99",
+        newPassword: "UpdatedPassword!2026",
+      }),
+    });
+    assert.equal(changePwRes.status, 200);
+    const changePwBody = (await changePwRes.json()) as {
+      success: boolean;
+      token: string;
+    };
+    assert.equal(changePwBody.success, true);
+    assert.ok(changePwBody.token && changePwBody.token !== loginBody.token);
+
+    const revokedOldTokenRes = await fetch(`${baseUrl}/api/sync/get`, {
+      headers: { Authorization: `Bearer ${loginBody.token}` },
+    });
+    assert.equal(revokedOldTokenRes.status, 401);
+    const revokedOldJson = (await revokedOldTokenRes.json()) as { code: string };
+    assert.equal(revokedOldJson.code, "TOKEN_REVOKED");
+
+    const newTokenSyncRes = await fetch(`${baseUrl}/api/sync/get`, {
+      headers: { Authorization: `Bearer ${changePwBody.token}` },
+    });
+    assert.equal(newTokenSyncRes.status, 200);
+
+    const logoutAllRes = await fetch(`${baseUrl}/api/auth/logout-all`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${changePwBody.token}`,
+      },
+      body: JSON.stringify({}),
+    });
+    assert.equal(logoutAllRes.status, 200);
+
+    const postLogoutAllSync = await fetch(`${baseUrl}/api/sync/get`, {
+      headers: { Authorization: `Bearer ${changePwBody.token}` },
+    });
+    assert.equal(postLogoutAllSync.status, 401);
+    const postLogoutAllJson = (await postLogoutAllSync.json()) as { code: string };
+    assert.equal(postLogoutAllJson.code, "TOKEN_REVOKED");
+
+    const reloginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "commuter_1",
+        password: "UpdatedPassword!2026",
+      }),
+    });
+    assert.equal(reloginRes.status, 200);
+    const reloginBody = (await reloginRes.json()) as { token: string };
+
+    const wrongDeleteRes = await fetch(`${baseUrl}/api/auth/account`, {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${reloginBody.token}`,
+      },
+      body: JSON.stringify({ password: "WrongPassword!2026" }),
+    });
+    assert.equal(wrongDeleteRes.status, 401);
+
+    const validDeleteRes = await fetch(`${baseUrl}/api/auth/account`, {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${reloginBody.token}`,
+      },
+      body: JSON.stringify({ password: "UpdatedPassword!2026" }),
+    });
+    assert.equal(validDeleteRes.status, 200);
+
+    const deletedUserLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "commuter_1",
+        password: "UpdatedPassword!2026",
+      }),
+    });
+    assert.equal(deletedUserLogin.status, 401);
+
+    const deletedUserTokenSync = await fetch(`${baseUrl}/api/sync/get`, {
+      headers: { Authorization: `Bearer ${reloginBody.token}` },
+    });
+    assert.equal(deletedUserTokenSync.status, 401);
   } finally {
     if (prevAiUserLimit === undefined) delete process.env.AI_USER_LIMIT_PER_MIN;
     else process.env.AI_USER_LIMIT_PER_MIN = prevAiUserLimit;
@@ -553,9 +745,126 @@ async function runServerSitTests() {
   }
 }
 
+async function runIsolatedModeSitTests() {
+  // 10. ALLOW_ANON_AI=true + anonymous quota enforcement + mock Gemini client
+  const prevAllowAnonAi = process.env.ALLOW_ANON_AI;
+  const prevAiRouteLimit = process.env.AI_ROUTE_LIMIT_PER_MIN;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "commutenews-anon-sit-"));
+  let anonServer: http.Server | null = null;
+  let closeAnonApp: (() => Promise<void>) | null = null;
+
+  try {
+    process.env.ALLOW_ANON_AI = "true";
+    process.env.AI_ROUTE_LIMIT_PER_MIN = "20";
+    const mockCreated = await createApp({
+      dataDir: tmpDir,
+      nodeEnv: "test",
+      createAiClient: () => ({
+        models: {
+          generateContent: async () => ({
+            text: JSON.stringify({
+              title: "Mock Commute Brief",
+              summary: "This is a concise mock summary for anonymous AI verification.",
+            }),
+          }) as never,
+        },
+      }),
+    });
+    closeAnonApp = mockCreated.close;
+    anonServer = await new Promise<http.Server>((resolve) => {
+      const s = mockCreated.app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    const anonBase = `http://127.0.0.1:${(anonServer.address() as AddressInfo).port}`;
+
+    // Anonymous AI quota allows up to 5 requests/min per IP, then returns 429 + Retry-After
+    for (let i = 0; i < 5; i++) {
+      const okRes = await fetch(`${anonBase}/api/articles/summarize`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: `Brief ${i}`,
+          text: "Electric commuter rail upgrades reduce delays across regional transit lines.",
+        }),
+      });
+      assert.equal(okRes.status, 200, `Expected anonymous summarize #${i + 1} to return 200`);
+    }
+
+    const throttledRes = await fetch(`${anonBase}/api/articles/summarize`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Brief 6",
+        text: "Sixth anonymous request should trigger the anonymous per-minute quota.",
+      }),
+    });
+    assert.equal(throttledRes.status, 429);
+    assert.ok(throttledRes.headers.get("retry-after"));
+    const throttledBody = (await throttledRes.json()) as { code: string };
+    assert.equal(throttledBody.code, "RATE_LIMIT_EXCEEDED");
+  } finally {
+    if (prevAllowAnonAi === undefined) delete process.env.ALLOW_ANON_AI;
+    else process.env.ALLOW_ANON_AI = prevAllowAnonAi;
+    if (prevAiRouteLimit === undefined) delete process.env.AI_ROUTE_LIMIT_PER_MIN;
+    else process.env.AI_ROUTE_LIMIT_PER_MIN = prevAiRouteLimit;
+    if (anonServer) {
+      await new Promise<void>((resolve, reject) => {
+        anonServer!.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
+    if (closeAnonApp) {
+      await closeAnonApp();
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 11. /healthz returns 503 when storage readiness check rejects
+  let healthServer: http.Server | null = null;
+  let closeHealthApp: (() => Promise<void>) | null = null;
+  try {
+    const failingStorage: StorageBackend = {
+      init: async () => {},
+      loadUsers: async () => new Map(),
+      saveUsers: async () => {},
+      readUserSync: async () => null,
+      writeUserSync: async () => {},
+      deleteUserSync: async () => {},
+      checkHealth: async () => {
+        throw new Error("Simulated storage outage");
+      },
+    };
+    const degradedApp = await createApp({
+      nodeEnv: "test",
+      storage: failingStorage,
+    });
+    closeHealthApp = degradedApp.close;
+    healthServer = await new Promise<http.Server>((resolve) => {
+      const s = degradedApp.app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    const healthBase = `http://127.0.0.1:${(healthServer.address() as AddressInfo).port}`;
+    const degradedRes = await fetch(`${healthBase}/healthz`);
+    assert.equal(degradedRes.status, 503);
+    const degradedJson = (await degradedRes.json()) as {
+      status: string;
+      storage: string;
+    };
+    assert.equal(degradedJson.status, "error");
+    assert.equal(degradedJson.storage, "unavailable");
+  } finally {
+    if (healthServer) {
+      await new Promise<void>((resolve, reject) => {
+        healthServer!.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
+    if (closeHealthApp) {
+      await closeHealthApp();
+    }
+  }
+}
+
 async function main() {
   await runUnitTests();
   await runServerSitTests();
+  await runIsolatedModeSitTests();
   console.log("ALL UNIT + EXPRESS SIT TESTS PASSED");
 }
 

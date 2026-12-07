@@ -53,12 +53,14 @@ export const IntakePanel: React.FC = () => {
 
   const [localLoading, setLocalLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isAuthError, setIsAuthError] = useState(false);
   const [failedFetchUrl, setFailedFetchUrl] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const handleProcess = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setIsAuthError(false);
     setFailedFetchUrl(null);
     setSuccessMsg(null);
 
@@ -103,6 +105,7 @@ export const IntakePanel: React.FC = () => {
     } catch (err: unknown) {
       if (err instanceof ApiHttpError && err.status === 401) {
         handleUnauthorized();
+        setIsAuthError(true);
         setErrorMsg("Sign in on the Profile tab to use AI generation.");
         return;
       }
@@ -133,6 +136,7 @@ export const IntakePanel: React.FC = () => {
   const handleGroundedFallback = async () => {
     if (!failedFetchUrl || !isOnline) return;
     setErrorMsg(null);
+    setIsAuthError(false);
     setSuccessMsg(null);
     setLocalLoading(true);
     try {
@@ -145,6 +149,7 @@ export const IntakePanel: React.FC = () => {
     } catch (err: unknown) {
       if (err instanceof ApiHttpError && err.status === 401) {
         handleUnauthorized();
+        setIsAuthError(true);
         setErrorMsg("Sign in on the Profile tab to use AI generation.");
         return;
       }
@@ -167,6 +172,7 @@ export const IntakePanel: React.FC = () => {
         searchResult.category,
         searchResult.summary,
         searchResult.sources[0]?.url,
+        searchResult.sources,
       );
       setSuccessMsg("Grounded news brief saved! Starting playback...");
       await playArticle(article.id);
@@ -188,6 +194,7 @@ export const IntakePanel: React.FC = () => {
         searchResult.category,
         searchResult.summary,
         searchResult.sources[0]?.url,
+        searchResult.sources,
       );
       setSuccessMsg("Grounded news brief saved to your library!");
       setSearchResult(null);
@@ -224,6 +231,7 @@ export const IntakePanel: React.FC = () => {
           onClick={() => {
             setMode("url");
             setErrorMsg(null);
+            setIsAuthError(false);
             setFailedFetchUrl(null);
             setSuccessMsg(null);
             setSearchResult(null);
@@ -239,6 +247,7 @@ export const IntakePanel: React.FC = () => {
           onClick={() => {
             setMode("search");
             setErrorMsg(null);
+            setIsAuthError(false);
             setFailedFetchUrl(null);
             setSuccessMsg(null);
             setSearchResult(null);
@@ -259,6 +268,7 @@ export const IntakePanel: React.FC = () => {
           onClick={() => {
             setMode("text");
             setErrorMsg(null);
+            setIsAuthError(false);
             setFailedFetchUrl(null);
             setSuccessMsg(null);
             setSearchResult(null);
@@ -498,7 +508,7 @@ export const IntakePanel: React.FC = () => {
                   <p className="text-xs text-red-600 dark:text-red-300/90 mt-1">{errorMsg}</p>
                 </div>
               </div>
-              {!userProfile && (
+              {!userProfile && isAuthError && (
                 <button
                   type="button"
                   onClick={() => setActiveTab("profile")}
@@ -508,7 +518,7 @@ export const IntakePanel: React.FC = () => {
                 </button>
               )}
             </div>
-            {failedFetchUrl && mode === "url" && userProfile && (
+            {failedFetchUrl && mode === "url" && (
               <div className="flex items-center justify-end">
                 <button
                   id="use-grounded-fallback-btn"

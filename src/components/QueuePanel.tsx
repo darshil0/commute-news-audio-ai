@@ -113,6 +113,7 @@ export const QueuePanel: React.FC = () => {
         {queue.length > 0 && (
           <button
             id="clear-queue-btn"
+            type="button"
             onClick={() => {
               triggerHaptic(20);
               clearQueue();
@@ -220,7 +221,7 @@ export const QueuePanel: React.FC = () => {
                         type="button"
                         onClick={() => {
                           triggerHaptic(20);
-                          playArticle(art.id);
+                          void playArticle(art.id);
                         }}
                         className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                           isCurrent

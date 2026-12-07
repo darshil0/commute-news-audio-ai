@@ -221,6 +221,7 @@ export const PodcastPlayer: React.FC = () => {
             {/* Header */}
             <div className="px-6 py-4 flex items-center justify-between border-b border-zinc-200 dark:border-zinc-900 bg-white/95 dark:bg-zinc-950/80 backdrop-blur sticky top-0 z-10">
               <button
+                type="button"
                 id="expanded-collapse-btn"
                 onClick={() => setIsExpanded(false)}
                 aria-label="Collapse player"
@@ -238,6 +239,7 @@ export const PodcastPlayer: React.FC = () => {
                   </span>
                 ) : (
                   <button
+                    type="button"
                     id="expanded-download-btn"
                     onClick={() => {
                       void downloadArticleAudio(currentArticle.id).catch(
@@ -322,6 +324,7 @@ export const PodcastPlayer: React.FC = () => {
               {/* Audio Controls Panel */}
               <div className="flex items-center justify-center gap-6 w-full py-2">
                 <button
+                  type="button"
                   id="expanded-prev-btn"
                   onClick={playPrev}
                   aria-label="Previous track"
@@ -331,6 +334,7 @@ export const PodcastPlayer: React.FC = () => {
                 </button>
 
                 <button
+                  type="button"
                   id="expanded-backward15-btn"
                   onClick={handleBackward15}
                   aria-label="Rewind 15 seconds"
@@ -344,6 +348,7 @@ export const PodcastPlayer: React.FC = () => {
                 </button>
 
                 <button
+                  type="button"
                   id="expanded-play-btn"
                   onClick={togglePlayPause}
                   aria-label={isPlaying ? "Pause" : "Play"}
@@ -357,6 +362,7 @@ export const PodcastPlayer: React.FC = () => {
                 </button>
 
                 <button
+                  type="button"
                   id="expanded-forward15-btn"
                   onClick={handleForward15}
                   aria-label="Fast forward 15 seconds"
@@ -370,6 +376,7 @@ export const PodcastPlayer: React.FC = () => {
                 </button>
 
                 <button
+                  type="button"
                   id="expanded-next-btn"
                   onClick={playNextInQueue}
                   aria-label="Next track"
@@ -388,6 +395,7 @@ export const PodcastPlayer: React.FC = () => {
               {/* Playback Speed Menu */}
               <div className="relative">
                 <button
+                  type="button"
                   id="speed-menu-trigger"
                   onClick={() => {
                     setShowSpeedMenu(!showSpeedMenu);
@@ -444,6 +452,7 @@ export const PodcastPlayer: React.FC = () => {
                     <div className="grid grid-cols-3 gap-1.5">
                       {[0.5, 1.0, 1.25, 1.5, 1.75, 2.0].map((s) => (
                         <button
+                          type="button"
                           key={s}
                           onClick={() => {
                             setPlaybackSpeed(s);
@@ -465,6 +474,7 @@ export const PodcastPlayer: React.FC = () => {
               {/* Sleep Timer Settings */}
               <div className="relative">
                 <button
+                  type="button"
                   id="sleep-timer-button"
                   onClick={() => {
                     setShowSleepMenu(!showSleepMenu);
@@ -486,6 +496,7 @@ export const PodcastPlayer: React.FC = () => {
                       Sleep Presets
                     </p>
                     <button
+                      type="button"
                       onClick={() => {
                         setSleepTimer(null);
                         setShowSleepMenu(false);
@@ -496,6 +507,7 @@ export const PodcastPlayer: React.FC = () => {
                     </button>
                     {[5, 15, 30, 45, 60].map((m) => (
                       <button
+                        type="button"
                         key={m}
                         onClick={() => {
                           setSleepTimer(m);
@@ -516,6 +528,7 @@ export const PodcastPlayer: React.FC = () => {
               {/* Volume Control */}
               <div className="relative">
                 <button
+                  type="button"
                   id="volume-control-trigger"
                   onClick={() => {
                     setShowVolumeMenu(!showVolumeMenu);
@@ -587,6 +600,7 @@ export const PodcastPlayer: React.FC = () => {
               </p>
             </div>
             <button
+              type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 clearPlaybackError();

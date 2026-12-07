@@ -4,14 +4,17 @@
   "version": "2.0.0",
   "description": "A premium cross-platform audio-first reading app that converts pasted text and news URLs into personalized, natural-sounding audio summaries for seamless offline listening.",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "cross-env NODE_ENV=development tsx server.ts",
     "build": "tsc --noEmit && vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
-    "start": "node dist/server.cjs",
+    "start": "cross-env NODE_ENV=production node dist/server.cjs",
     "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true }); require('fs').rmSync('server.js', { force: true })\"",
     "check:secrets": "tsx scripts/check_bundle_secrets.ts",
     "lint": "tsc --noEmit",
-    "test": "NODE_ENV=test tsx --test src/utils/search.test.ts && NODE_ENV=test tsx scripts/sit_verify.ts",
+    "test": "cross-env NODE_ENV=test tsx --test \"src/**/*.test.ts\" \"scripts/**/*.test.ts\" && cross-env NODE_ENV=test tsx scripts/sit_verify.ts",
     "format": "prettier --write \"**/*.{ts,tsx,json,md,html,css}\""
   },
   "dependencies": {
@@ -33,6 +36,7 @@
     "@types/node": "^22.14.0",
     "@vitejs/plugin-react": "^5.0.4",
     "autoprefixer": "^10.4.21",
+    "cross-env": "^10.1.0",
     "esbuild": "^0.25.0",
     "prettier": "^3.9.6",
     "tailwindcss": "^4.1.14",

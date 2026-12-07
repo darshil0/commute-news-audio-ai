@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Extended SIT & unit assertions** (`scripts/sit_verify.ts`): Added unit and integration coverage for `sanitizeThinkingLevelForModel`, `pruneSyncTombstones` (via unit tests and `POST /api/sync/save`), account lifecycle routes (`/api/auth/change-password`, `/api/auth/logout-all`, `DELETE /api/auth/account`), `ALLOW_ANON_AI=true` + anonymous per-minute quota throttling (`429` + `Retry-After`), and degraded `GET /healthz` (`503`) responses.
+
+### Changed
+
+- **Package scripts & Node constraint** (`package.json`): Added `"engines": { "node": ">=22" }` and wired `cross-env` + recursive test globs (`src/**/*.test.ts`, `scripts/**/*.test.ts`) across `dev`, `start`, and `test`.
+- **Branding consistency**: Updated desktop header text (`src/App.tsx`) and diagnostics panel heading (`src/components/ProfilePanel.tsx`) from `CommuteNews` to `CommuteBrief` while preserving `commutenews` in `package.json` and `CommuteNews` in `metadata.json`.
+- **Environment & metadata hygiene**: Documented valid case-insensitive `GEMINI_THINKING_LEVEL` values in `.env.example` and removed template `og:image` / `twitter:image` tags pointing to external `bolt.new` assets from `index.html`.
+
+### Fixed
+
+- **Backend model & Readability extraction** (`server.ts`): Added `sanitizeThinkingLevelForModel` (upgrading `MINIMAL` to `LOW` on `gemini-4-*` and clamping `XHIGH` outside `gemini-4-neon`/`gemini-4-hydrogen`), supplied validated `finalUrl` context (`documentURI` / `baseURI`) to `@mozilla/readability`, and added `pruneSyncTombstones` (90-day TTL, deduplication keeping newest, 1,000-entry cap) inside `POST /api/sync/save`.
+- **Client sync, tombstones & audio playback** (`src/context/AppContext.tsx`): Restored persisted `syncRev` from IndexedDB (`localDB.getSyncRev()`), stopped active audio/SpeechSynthesis playback and purged cached `<audio>` elements & queued IDs when remote tombstones delete the active track, kept `progressRef.current` synchronously up to date during playback, reset `currentTime = 0` when replaying finished cached audio, and persisted grounded `sources` citations in `addGroundedArticle`.
+- **Intake, citations & UI accessibility** (`src/components/IntakePanel.tsx`, `HomeDashboard.tsx`, `ProfilePanel.tsx`, `PlaylistPanel.tsx`, `PodcastPlayer.tsx`, `QueuePanel.tsx`): Limited the `"Sign In"` CTA on extract/summarize errors to `401` responses, allowed grounded fallback when `ALLOW_ANON_AI=true`, passed grounded `sources` from `IntakePanel` and rendered `http:`/`https:` citation links in `HomeDashboard`, refactored `ProfilePanel` voice cards into non-nested sibling buttons with pending-request/validation guards and accessible labels, prevented background `Escape` handlers from closing the player while `#shortcuts-dialog` is open, and added missing `type="button"` / `void` annotations.
+- **Lockfile restoration**: Replaced leftover `bun.lock` with `package-lock.json`; `npm audit --audit-level=high` and `npm audit --omit=dev --audit-level=high` pass with 0 vulnerabilities.
+
 ## [2.0.0] - 2026-12-05
 
 ### Security
@@ -39,7 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Persistence**: File writes are atomic (write, fsync, rename), stale `*.tmp` files are swept at startup, and read errors other than `ENOENT` now return `500` instead of being treated as empty data.
 - **Startup**: Side effects moved into `createApp(options)`, which returns `{ app, close() }`. `TOKEN_SECRET` is required unless `NODE_ENV` is `development` or `test`.
 - **Production build**: The server no longer imports `vite` at startup, so production does not need dev dependencies.
-- **Naming and docs**: Package renamed to `commutebrief`, npm is the only supported package manager, and `engines.node` is `>=22`. Documentation now describes tokens as HMAC-signed session tokens rather than JWTs.
+- **Naming and docs**: UI branding uses `CommuteBrief` (`package.json` retains `"commutenews"` and `metadata.json` retains `"CommuteNews"` for compatibility), npm is the only supported package manager, and `engines.node` is `>=22`. Documentation now describes tokens as HMAC-signed session tokens rather than JWTs.
 
 ### Removed
 
@@ -50,8 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Missing server dependencies**: `helmet`, `zod`, `@mozilla/readability`, and `linkedom` were imported by `server.ts` but missing from `package.json`, so `npm run dev` crashed at startup with `ERR_MODULE_NOT_FOUND`.
 - **CI script**: Added the `check:secrets` script that the CI workflow referenced but `package.json` lacked.
-- **Dependency vulnerabilities**: `npm audit fix` resolved all high and critical findings (Vite toolchain and `ws`).
-- **Verification**: `npm run lint`, `npm test` (17 unit tests plus the Express SIT suite), and `npm run build` pass.
+- **Dependency vulnerabilities**: Generated `package-lock.json` cleanly; `npm audit --audit-level=high` and `npm audit --omit=dev --audit-level=high` report 0 vulnerabilities.
+- **Verification**: `npm run lint`, `npm test` (17 unit tests plus the Express SIT suite), `npm run build`, and `npm run check:secrets` pass.
 
 ## [1.9.4] - 2026-12-05
 
@@ -275,8 +292,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Resource leaks**: Intervals, timeouts, sleep timers, and paused audio elements are cleared on unmount.
 
 ## [1.0.0]
-
-<!-- TODO: add the release date in YYYY-MM-DD format. -->
 
 ### Added
 
