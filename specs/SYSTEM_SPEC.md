@@ -2,7 +2,7 @@
 
 ## 1. Purpose
 
-**CommuteBrief (CommuteNews)** is a full-stack, audio-first single-page web application (SPA) designed to optimize daily commutes. It accepts pasted text articles or web news URLs, converts them into concise, structured summaries using server-side Gemini AI models, synthesizes natural-sounding audio briefings using AI voice models or browser-native Text-to-Speech (TTS) fallbacks, and provides **cross-device synchronization** for playlists and user briefs powered by Express JWT Authentication, server-side sync endpoints (`/api/sync`), and client-side IndexedDB persistence.
+**CommuteBrief (CommuteNews)** is a full-stack, audio-first single-page web application (SPA) designed to optimize daily commutes. It accepts pasted text articles or web news URLs, converts them into concise, structured summaries using server-side Gemini AI models, synthesizes natural-sounding audio briefings using AI voice models or browser-native Text-to-Speech (TTS) fallbacks, and provides **cross-device synchronization** for playlists and user briefs powered by HMAC-SHA256 v1 session token authentication (with server-side `tokenVersion` revocation), optimistic-locking sync endpoints (`/api/sync`), a `StorageBackend` persistence layer (`DATA_DIR`), and client-side IndexedDB persistence.
 
 ---
 
@@ -11,12 +11,13 @@
 ### In-Scope Capabilities
 
 1. **Article, Link & Live Search Intake**:
-   - URL extraction and text summarization via Express `/api/articles/extract` and `/api/articles/summarize` proxy routes.
+   - URL extraction (`@mozilla/readability` + `linkedom` HTML parsing inside `<source_text>` prompt isolation) and text summarization via authenticated Express `/api/articles/extract` and `/api/articles/summarize` proxy routes (`ALLOW_ANON_AI=false` by default).
+   - Direct URL extraction fails closed on fetch errors (`502 FETCH_FAILED`) and only falls back to Google Search Grounding when the user explicitly opts in (`allowGrounded: true`), clearly disclosing grounded results in the feed.
    - Real-time Gemini Search Grounding via Express `/api/articles/search-news` proxy route, allowing users to search real-time news articles or topics before generating audio summaries.
    - Grounded web sources / citations extraction and display.
    - Voice profile customization (Zephyr, Kore, Charon, Puck, Fenrir) with live audition preview capabilities.
 2. **Audio Synthesis & Playback**:
-   - Server-side TTS synthesis via Gemini / `@google/genai` API (`/api/articles/tts`).
+   - Server-side TTS synthesis via Gemini / `@google/genai` API (`/api/articles/tts`, authenticated by default, validating allowed voices, speed bounds `0.5–2.0`, 5,000-char limit, and binary audio headers).
    - Browser-native `window.speechSynthesis` graceful fallback when offline or when API limits/errors occur.
    - Custom audio player controls: Play/Pause, Seek Bar, Volume, Skip Next/Previous, Sleep Timer, and Speed Control (`0.5x` to `2.0x` with quick presets).
 3. **Queue & Playlist Management**:
@@ -25,12 +26,12 @@
 4. **Search & Category Filtering**:
    - Tokenized fuzzy search utility (`src/utils/search.ts`) filtering articles across titles, summaries, authors, categories, tags, and saved/downloaded states in `HomeDashboard` and `PlaylistPanel`.
 5. **Persistence & Offline Support**:
-   - Client-side IndexedDB persistence (`src/lib/db.ts`) for local audio caching, articles, playlists, listening history, voice preferences, and audio progress tracking.
+   - Client-side IndexedDB persistence (`src/lib/db.ts`) for local audio caching, articles, playlists, listening history, voice preferences, sync revision (`syncRev`), deletion tombstones, and audio progress tracking.
    - Offline detection and seamless state fallback.
-6. **Cross-Device Synchronization (Express Sync API)**:
-   - Server-side cross-device sync across devices for user briefs (`Article[]`), custom playlists (`Playlist[]`), and user preferences (`UserPreferences`) via `/api/sync/save` and `/api/sync/get`.
-   - JWT Authentication (`/api/auth/register`, `/api/auth/login`) anchoring user isolation scope.
-   - Offline-first architecture where local IndexedDB operations sync to Express server file storage (`data/sync_{username}.json`) upon network reconnection.
+6. **Cross-Device Synchronization & Account Security (Express API)**:
+   - Server-side cross-device sync across devices for user briefs (`Article[]`), custom playlists (`Playlist[]`), and user preferences (`UserPreferences`) via `/api/sync/save` and `/api/sync/get` using optimistic concurrency (`baseRev` / `409 SYNC_CONFLICT`).
+   - HMAC-SHA256 v1 session token authentication (`/api/auth/register`, `/api/auth/login`, `/api/auth/change-password`, `/api/auth/logout-all`, `DELETE /api/auth/account`) with PBKDF2-SHA256 (600,000 iterations) and `tokenVersion` revocation.
+   - Offline-first architecture where local IndexedDB operations sync to Express `StorageBackend` file storage (`DATA_DIR/sync_{username}.json`) upon network reconnection, with `GET /healthz` storage readiness checks.
 7. **Haptic Feedback**:
    - Hardware/browser `navigator.vibrate` haptic pulses for tab switches, playback actions, track skips, speed changes, and track completion.
 8. **Desktop Keyboard Shortcuts**:
@@ -40,9 +41,9 @@
 
 ## 3. Server Sync Architecture & Persistence Spec
 
-### 3.1 Data Hierarchy & Sync Schema (`SyncData`)
+### 3.1 Data Hierarchy & Sync Schema (`SyncData` & `SyncFileEnvelope`)
 
-Data is stored server-side under `data/sync_{username}.json` and communicated via JSON payloads over `/api/sync/save` and `/api/sync/get`:
+Data is stored server-side under `DATA_DIR/sync_{username}.json` as a versioned `SyncFileEnvelope` (`{ rev, updatedAt, data }`, with legacy un-enveloped file compatibility upgraded on the next save) and communicated via JSON payloads over `/api/sync/save` and `/api/sync/get`:
 
 #### Entity: `Article` (`UserBrief`)
 
@@ -52,7 +53,9 @@ Data is stored server-side under `data/sync_{username}.json` and communicated vi
   - `author` (`string`, optional): Author attribution.
   - `summary` (`string`, required): Gemini-generated concise summary text.
   - `originalText` (`string`, optional): Extracted or pasted raw article text.
-  - `url` (`string`, optional): Original source website URL.
+  - `url` (`string`, optional): Original source website URL (`http:`/`https:`).
+  - `source` (`string`, optional): Extraction provenance (`"fetched"` | `"grounded"`).
+  - `sources` (`array` of `{ title: string; url: string }`, optional): Grounded web citations associated with `"grounded"` summaries.
   - `category` (`string`, required): News category (e.g. Technology, Science & Environment, Personal Feed).
   - `tags` (`array` of `string`): Topic search tags.
   - `duration` (`number`, optional): Audio duration in seconds.
@@ -87,40 +90,45 @@ Data is stored server-side under `data/sync_{username}.json` and communicated vi
 
 - **Properties**:
   - `id` (`string`, required): Identifier of the deleted `Article` or `Playlist`.
-  - `deletedAt` (`string`, required): ISO deletion timestamp (retained up to 30 days / max 500 entries).
+  - `deletedAt` (`string`, required): ISO deletion timestamp (client retains up to **90 days / max 1,000 entries**; server Zod schema permits up to 5,000 entries).
 
 #### Entity: `UserPreferences` (`UserSettings`)
 
 - **Properties**:
   - `voiceName` (`string`, required): Selected voice profile ID (`Zephyr`, `Kore`, `Charon`, `Puck`, `Fenrir`).
-  - `playbackSpeed` (`number`, required): Preferred speed factor (`0.5` to `2.0`).
+  - `playbackSpeed` (`number`, required): Preferred speed factor (`0.5` to `2.0` in UI; server schema accepts `0.25` to `4`).
   - `summaryLength` (`string`, required): Desired summary depth (`short`, `medium`, `detailed`).
   - `summaryTone` (`string`, required): Desired summary style (`professional`, `engaging`, `concise`).
   - `theme` (`string`, required): UI theme selection (`dark`, `light`).
 
-#### Payload Envelope: `SyncData`
+#### Payload Contracts: `SyncData`, `SyncSaveRequest`, `SyncFileEnvelope`
 
-- **Properties**: `articles` (`Article[]`), `playlists` (`Playlist[]`), `progress` (`PlaybackProgress[]`), `preferences` (`UserPreferences`), `queue` (`string[]`), optional `deletedArticles` (`TombstoneRecord[]`), and optional `deletedPlaylists` (`TombstoneRecord[]`).
+- **`SyncData`**: `articles` (`Article[]`), `playlists` (`Playlist[]`), `progress` (`PlaybackProgress[]`), `preferences` (`UserPreferences`), `queue` (`string[]`), optional `deletedArticles` (`TombstoneRecord[]`), and optional `deletedPlaylists` (`TombstoneRecord[]`).
+- **`SyncSaveRequest`** (`POST /api/sync/save`): `{ baseRev: number, data: SyncData }`. Returns `{ success: true, rev: number, updatedAt: string, timestamp: number }`, or `409 SYNC_CONFLICT` with `{ error, code: "SYNC_CONFLICT", serverRev: number, snapshot: SyncData | null }`.
+- **`SyncGetResponse`** (`GET /api/sync/get`): `{ rev: number, updatedAt: string, data: SyncData }` or `{ empty: true, rev: 0 }`.
 
 ---
 
 ### 3.2 Security & Authorization Model
 
-The Express server enforces HMAC-signed session token authorization and input security:
+The Express server enforces HMAC-SHA256 v1 session token authorization, Helmet security headers, Zod schema validation, SSRF defense, and rate/quota controls:
 
-1. **User Authorization Isolation**: Sync requests require `Authorization: Bearer <token>` verified using `TOKEN_SECRET` (cryptographically random fallback generated per-process outside production; strictly required in production) and `crypto.timingSafeEqual`. Session tokens remain strictly in client memory state.
-2. **Username Safety & Path Confinement**: Username allowlist regex (`/^[a-z0-9_-]{3,32}$/`) and explicit path separator confinement (`DATA_DIR + path.sep`) prevent path traversal attacks when referencing `data/sync_{username}.json`, protected by per-user write serialization locks (`withUserSyncLock`).
-3. **Payload & Network Boundary Limits**: Route limiters (`rateLimitStore` bounded and periodically swept), JSON body bounds, strict item-level sync payload validation on both server (`isValidSyncPayload`) and client (`ApiService.getBackupData()`), `audio/*` MIME validation (`buildAudioDataUrl`), DNS-pinned public IP HTTP/HTTPS requests (`resolveSafePublicIp` failing closed on DNS errors), and manual redirect hop checks protect backend endpoints.
-4. **Local IndexedDB Security & Account Isolation**: Local client data is scoped within browser IndexedDB (`commutenews_db`), session tokens are never stored in `localStorage`, and switching signed-in accounts clears the prior owner's local library before loading the active user's cloud backup.
+1. **User Authorization & Revocation**: Protected routes (`/api/sync/*`, `/api/auth/change-password`, `/api/auth/logout-all`, `DELETE /api/auth/account`, and `/api/articles/*` unless `ALLOW_ANON_AI=true`) require `Authorization: Bearer <token>` containing HMAC-SHA256 v1 tokens (`{sub, iat, exp, tv, v:1}`) signed with `TOKEN_SECRET` (minimum 32 characters; strictly required unless `NODE_ENV` is `development` or `test`, where a per-process cryptographic fallback is generated) and verified with `crypto.timingSafeEqual`. Server-side `tokenVersion` (`tv`) validation invalidates prior tokens immediately upon password rotation, logout-all, or account deletion, returning HTTP `401` (`AUTH_REQUIRED`, `INVALID_TOKEN`, or `TOKEN_REVOKED`) with `WWW-Authenticate: Bearer`. Session tokens remain strictly in client memory state.
+2. **Credential Storage & Registration Caps**: Passwords are hashed with PBKDF2-SHA256 at 600,000 iterations (64-byte derived key, semaphore-bounded concurrency; legacy 100k-iteration records transparently upgrade on login) with dummy-hash timing equalization for unknown/oversized usernames. Registration enforces `MAX_USERS` (default `5000`), username regex `/^[a-z0-9_-]{3,32}$/`, and reserved prototype-pollution exclusions (`__proto__`, `constructor`, `prototype`).
+3. **Path Confinement & Storage Locking**: Explicit path separator confinement (`DATA_DIR + path.sep`) prevents path traversal attacks when referencing `DATA_DIR/sync_{username}.json`. `FileStorageBackend` enforces durable temp-file atomic writes, startup orphaned `.tmp` sweeps, `withUsersLock`, and per-user `withUserSyncLock` serialization. *(Single-node limitation: local file locks serialize within one Node process; multi-instance horizontal scaling requires a shared external `StorageBackend`.)*
+4. **HTTP Headers, Rate Limits & Quota Boundaries**: `helmet` enforces security headers and strict CSP in non-development modes; `/api` responses set `Cache-Control: no-store` and `X-Request-Id`; `TRUST_PROXY` defaults to `0` (opt-in proxy trust); bounded-LRU sliding-window limiters (`global`, `auth-register`, `auth-login`, `auth-action`, `sync`, `ai-ip`, `ai-user-min`/`ai-user-day`, and anonymous `ai-anon-*` if enabled) prevent abuse; logs redact usernames and IPs unless `LOG_PII=true`.
+5. **Payload, AI & Network Boundaries**: Zod schemas validate sync payloads (`SyncSaveRequestSchema`, `SyncDataSchema`, `SyncEnvelopeSchema`) and structured AI JSON responses (`ExtractAiOutputSchema`, `SummarizeAiOutputSchema`, `SearchNewsAiOutputSchema`); `/api/articles/tts` enforces voice allowlist (`400 INVALID_VOICE`), speed bounds (`0.5–2.0`), 5,000-char limit, and binary audio header verification (`RIFF/WAVE`, `ID3`/MP3 frame sync, `OggS`, or PCM, failing with `502 MODEL_OUTPUT_INVALID`). Client `ApiService.getBackupData()` returns `"ok" | "empty" | "unauthorized" | "unavailable"` so unavailable reads never overwrite server data, and `buildAudioDataUrl` restricts MIME overrides to `audio/*`. URL extraction enforces `ALLOWED_FETCH_PORTS` (`80,443`), blocks embedded URL credentials (`INVALID_URL_CREDENTIALS`), fails closed on DNS/private IPv4/IPv6 ranges, pins resolved public IPs, enforces `422 UNSUPPORTED_CONTENT_TYPE`, extracts clean text via `@mozilla/readability` + `linkedom`, isolates untrusted text inside `<source_text>` tags, and invokes Gemini with `ThinkingLevel.LOW` and `withGeminiRetry`.
+6. **Local IndexedDB Security & Account Isolation**: Local client data is scoped within browser IndexedDB (`CommuteNewsDB`), session tokens are never stored in `localStorage`, and switching signed-in accounts clears the prior owner's local library (`clearLibraryData()` + `clearAllCachedAudioElements()`) before loading the active user's cloud backup.
 
 ---
 
 ### 3.3 Synchronization Logic & Conflict Resolution
 
-1. **Offline-First Local Writes**: Client mutations update in-memory refs immediately and write to local IndexedDB (`src/lib/db.ts`) for zero-latency UI reactivity.
-2. **Bi-Directional Server Sync**:
-   - `syncWithServer()` fetches latest backup via `ApiService.getBackupData(token)` and pushes merged data via `ApiService.backupData(token, payload)` under per-user server write locking.
-3. **Conflict Resolution Strategy**: Last-write-wins timestamp merging (`updatedAt ?? createdAt` for articles/playlists, `lastPlayed` for playback progress) paired with persistent IndexedDB deletion tombstones (`deletedArticles`, `deletedPlaylists`, pruned after 30 days / max 500 entries) and `localPrefsDirtyRef` prevents deleted records from resurrecting across reloads or local edits from being overwritten.
+1. **Offline-First Local Writes**: Client mutations update in-memory refs immediately and write to local IndexedDB (`src/lib/db.ts`), including persisted `syncRev` and tombstones, for zero-latency UI reactivity.
+2. **Optimistic-Locking Bi-Directional Sync**:
+   - `syncWithServer()` fetches the latest snapshot via `ApiService.getBackupData(token)`. If `remote.status` is `"unauthorized"` (clears session) or `"unavailable"` (leaves local state untouched without overwriting server data), sync aborts safely.
+   - Merged data is saved via `ApiService.backupData(token, baseRev, payload)` using local `syncRev`. On `409 SYNC_CONFLICT`, the client merges against the returned `{ serverRev, snapshot }`, updates local revision tracking, and retries once cleanly.
+3. **Conflict Resolution Strategy**: Last-write-wins timestamp merging (`updatedAt ?? createdAt` for articles/playlists, `lastPlayed` for playback progress) paired with persistent IndexedDB deletion tombstones (`deletedArticles`, `deletedPlaylists`, client-pruned after **90 days / max 1,000 entries**) and `localPrefsDirtyRef` prevents deleted records from resurrecting across reloads or local edits from being overwritten.
 4. **Audio Binary Handling**: Raw synthesized audio buffers or base64 strings are stored locally in IndexedDB, preserving per-device `isDownloaded` flags accurately.
 
 ---
@@ -206,10 +214,10 @@ The search engine features a high-performance tokenized fuzzy search implementat
 
 | ID         | Category       | Acceptance Criteria                                                                                                                                                           |
 | ---------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **AC-1.1** | Intake         | Submitting a valid text or URL invokes server endpoints `/api/articles/extract` or `/api/articles/summarize` and returns a structured brief title and summary.                         |
-| **AC-1.2** | Intake         | Missing or invalid URLs present user-friendly error feedback without crashing the application.                                                                                |
+| **AC-1.1** | Intake         | Submitting valid text or URL invokes authenticated `/api/articles/extract` or `/api/articles/summarize` (`ALLOW_ANON_AI=false` by default) and returns a structured brief title and summary. |
+| **AC-1.2** | Intake         | Missing/invalid URLs present clear error feedback without crashing; direct URL fetch failures return `502 FETCH_FAILED` and only use Search Grounding when the user explicitly triggers `allowGrounded: true` (badged `"grounded"` in the feed). |
 | **AC-2.1** | Voice          | The Profile panel displays 5 distinct voice profiles (Zephyr, Kore, Charon, Puck, Fenrir) with tone descriptions.                                                             |
-| **AC-2.2** | Voice          | Clicking the preview control generates and plays a short audio preview clip from `/api/articles/tts`.                                                                         |
+| **AC-2.2** | Voice          | Clicking the preview control invokes authenticated `/api/articles/tts`, which validates allowed voice names (`400 INVALID_VOICE`), speed bounds (`0.5–2.0`), and binary audio headers before playback. |
 | **AC-3.1** | Playback       | The podcast player supports Play/Pause, Seek, Volume, 15s Skip Forward/Backward, and Sleep Timer.                                                                             |
 | **AC-3.2** | Playback       | The speed slider allows smooth adjustments from `0.5x` to `2.0x` in `0.05x` steps, alongside quick preset buttons (`0.5x`, `1.0x`, `1.25x`, `1.5x`, `1.75x`, `2.0x`).         |
 | **AC-4.1** | Playlist       | Users can create, rename, and delete custom playlists.                                                                                                                        |
@@ -218,28 +226,35 @@ The search engine features a high-performance tokenized fuzzy search implementat
 | **AC-5.2** | Search         | Category filters include "All", "Saved", "Downloaded", and topic categories.                                                                                                  |
 | **AC-6.1** | Fallback       | If the server TTS endpoint fails or the device is offline, playback automatically falls back to browser `window.speechSynthesis`.                                             |
 | **AC-6.2** | Haptics        | Supported actions (tab changes, play/pause, track completion) trigger distinct haptic vibration patterns via `navigator.vibrate`.                                             |
-| **AC-7.1** | Sync           | JWT authentication anchors user sync scope and protects `/api/sync/save` and `/api/sync/get` endpoints.                                                                       |
-| **AC-7.2** | Sync           | Creating, updating, or deleting briefs/playlists updates local IndexedDB and syncs to server storage via `/api/sync/save`.                                                  |
-| **AC-7.3** | Sync           | User preferences and brief data synchronize across authenticated devices via `/api/sync/get` and `/api/sync/save`.                                                          |
-| **AC-7.4** | Sync           | Server authorization strictly validates JWT Bearer tokens and username regex allowlists (`/^[a-z0-9_-]{3,32}$/`).                                                            |
-| **AC-8.1** | Security       | Registration enforces username character allowlist (`/^[a-z0-9_-]{3,32}$/`) to eliminate path traversal risks in user sync file storage.                                      |
-| **AC-8.2** | Security       | `TOKEN_SECRET` environment variable is documented in `.env.example` and validated for token signature security.                                                               |
-| **AC-8.3** | Security       | URL extraction (`/api/articles/extract`) enforces HTTP/HTTPS scheme check and blocks private IP, loopback, and link-local ranges against SSRF.                                |
+| **AC-7.1** | Sync           | HMAC-SHA256 v1 session tokens (`tokenVersion`-checked) anchor user sync scope and protect `/api/sync/save` and `/api/sync/get` endpoints; invalid/revoked tokens return `401` with `WWW-Authenticate: Bearer`. |
+| **AC-7.2** | Sync           | Creating, updating, or deleting briefs/playlists updates local IndexedDB (with 90-day / 1,000-entry tombstones) and syncs via `/api/sync/save` using `{ baseRev, data }` optimistic locking (`409 SYNC_CONFLICT` merge-and-retry). |
+| **AC-7.3** | Sync           | User preferences and brief data synchronize across authenticated devices via `/api/sync/get` and `/api/sync/save`, while `"unavailable"` reads never overwrite server data. |
+| **AC-7.4** | Sync           | Server authorization validates v1 Bearer tokens, username regex allowlists (`/^[a-z0-9_-]{3,32}$/`), and supports password rotation (`/api/auth/change-password`), session revocation (`/api/auth/logout-all`), and account deletion (`DELETE /api/auth/account`). |
+| **AC-8.1** | Security       | Registration enforces username character allowlist (`/^[a-z0-9_-]{3,32}$/`) and prototype-pollution exclusions to eliminate path traversal and key-injection risks.         |
+| **AC-8.2** | Security       | `TOKEN_SECRET` (32+ chars) is documented in `.env.example` and strictly required on startup unless `NODE_ENV` is `development` or `test`.                                    |
+| **AC-8.3** | Security       | URL extraction (`/api/articles/extract`) enforces HTTP/HTTPS scheme, `ALLOWED_FETCH_PORTS`, no embedded URL credentials, DNS-pinned public IP checks, `422` content-type validation, and Readability + `<source_text>` prompt isolation. |
 | **AC-8.4** | Data Integrity | Articles and playlists generate collision-resistant UUIDs (`crypto.randomUUID()`) to preserve IndexedDB key safety.                                                           |
 | **AC-8.5** | Data Integrity | Diagnostic tests purge temporary progress records and test entries to prevent sync data pollution.                                                                           |
 | **AC-8.6** | UX / Safety    | Permanent deletion of briefs and playlists requires user confirmation to prevent accidental loss.                                                                             |
 | **AC-8.7** | Performance    | Search filtering precomputes relevance scores once per item rather than recomputing inside sorting comparators.                                                               |
+| **AC-8.8** | Security / CI  | `helmet` enforces strict CSP in non-dev modes, `/api` responses emit `Cache-Control: no-store` and `X-Request-Id`, `GET /healthz` probes storage readiness, and `npm run check:secrets` detects zero secrets in `dist/`. |
 | **AC-9.1** | Accessibility  | Global keyboard shortcuts trigger Play/Pause (`Space`), Next Track (`N`), Previous Track (`P`), Next/Previous Tab (`J`/`K`), and toggle the Shortcuts Help dialog (`?`, dismissed via `Escape`). |
 | **AC-9.2** | Accessibility  | Keyboard shortcuts are suppressed when modifier keys (`Ctrl`/`Meta`/`Alt`) are held, key auto-repeat is active, focus is inside an editable element (`input`, `textarea`, `select`, `contenteditable`), or a modal dialog blocks background actions. |
 | **AC-9.3** | Accessibility  | `Space` prevents default page scrolling only when handled globally and yields to native activation when focus rests on interactive buttons, links, sliders, or ARIA widgets. |
 
 ---
 
-## 6. Non-Goals
+## 6. Non-Goals & Operational Assumptions
 
 - **External RSS Feed Crawler**: Background automatic crawling of arbitrary third-party RSS feeds is out of scope.
 - **Public Community Brief Sharing**: Public brief social feeds or uncontrolled cross-user data access are excluded; data access is strictly locked to the authenticated owner.
 - **Binary Audio Storage in Sync Payload**: Raw audio blob binaries are NOT stored inside sync JSON payloads; audio streams and local audio files are cached in IndexedDB or Web Audio memory to keep sync payloads lightweight.
+- **Multi-Node Horizontal Scaling Without Shared Store**: The default `FileStorageBackend` writes JSON files inside `DATA_DIR` with per-process async locks and assumes single-node deployment; multi-replica horizontal scaling requires implementing an external shared `StorageBackend`.
+
+### `[NEEDS-CLARIFICATION]` Open Ambiguities
+
+- **`[NEEDS-CLARIFICATION]` Repository License Mismatch**: Root `LICENSE` and `README.md` declare the project under the **MIT License**, whereas TypeScript source files carry `@license SPDX-License-Identifier: Apache-2.0` headers (and `package.json` omits a `"license"` field). Project maintainers should clarify whether `LICENSE` or source SPDX headers should be unified.
+- **`[NEEDS-CLARIFICATION]` Canonical Package vs. Product Name**: `package.json` uses `"name": "commutenews"` and `metadata.json` uses `"name": "CommuteNews"`, whereas user-facing branding, `index.html`, and docs refer to **CommuteBrief** (or **CommuteBrief / CommuteNews**). Confirm whether package/metadata identifiers should remain `commutenews` / `CommuteNews` for compatibility or be aligned.
 
 ---
 
@@ -250,14 +265,14 @@ The search engine features a high-performance tokenized fuzzy search implementat
 - **SSRF Defense Vulnerability Fix (DEF-1)**: Implemented strict HTTP/HTTPS protocol checks and blocked private RFC 1918/4193 IP ranges, loopback (`127.0.0.1`), and link-local addresses in `/api/articles/extract`.
 - **Model Alignment & Deprecated API Removal (DEF-2)**: Updated `@google/genai` SDK (`^3.7.0`) and server models in `server.ts` to `gemini-4-hydrogen` (summarization, extraction, search grounding) and `gemini-3.8-flash-lite-tts` (`v1beta` `getTtsAI()` client for audio synthesis).
 - **Server Port Isolation in Tests (DEF-3)**: Guarded `startServer()` in `server.ts` to prevent automatic port binding on port 3000 during test execution (`NODE_ENV === "test"`) and exported `createApp()`.
-- **Production Secret Management (DEF-13)**: Configured mandatory `validateEnvironment()` startup check that halts server execution if `TOKEN_SECRET` is unset in production (`NODE_ENV === "production"`).
+- **Production Secret Management (DEF-13)**: Configured mandatory startup secret check halting server execution if `TOKEN_SECRET` (<32 chars) is missing outside `development`/`test`.
 - **Startup Environment Validation (DEF-14)**: Added startup validation for `GEMINI_API_KEY` presence and format warnings to fail fast before binding listeners.
-- **API Rate Limiting Middleware (DEF-15)**: Implemented sliding-window in-memory rate limiters (60 req/min global, 15 req/min AI routes) returning HTTP 429 when thresholds are exceeded.
-- **Input Length Bounds Enforcement (DEF-16)**: Added strict character limits across AI endpoints (`/api/articles/extract` url <= 2000 chars, `/api/articles/summarize` text <= 50,000 chars, `/api/articles/search-news` query <= 200 chars, `/api/articles/tts` text <= 10,000 chars).
-- **Structured Error Logging & Observability (DEF-17)**: Replaced raw `console.error` with a structured `logStructured` logger providing JSON timestamps, paths, status codes, and masked internal stack traces.
+- **API Rate Limiting Middleware (DEF-15)**: Implemented bounded-LRU sliding-window rate limiters (60 req/min global, 15 req/min AI IP route, plus per-user/day AI quotas and auth route limiters) returning HTTP 429 with `Retry-After` when thresholds are exceeded.
+- **Input Length Bounds Enforcement (DEF-16)**: Added strict character limits across AI endpoints (`/api/articles/extract` url <= 2,000 chars, `/api/articles/summarize` text <= 20,000 chars, `/api/articles/search-news` query <= 200 chars, `/api/articles/tts` text <= 5,000 chars).
+- **Structured Error Logging & Observability (DEF-17)**: Replaced raw `console.error` with a structured `logStructured` logger providing JSON timestamps, request IDs, paths, status codes, PII redaction (unless `LOG_PII=true`), and internal error masking on 5xx responses.
 - **Auth Server Log Context & Generic Client Errors (DEF-18)**: Added server-side security warnings for invalid login attempts without leaking detailed error states or stack traces to clients.
-- **JSON Parsing & Prompt Security**: Fixed markdown code block stripping and string escaping in `cleanAndParseJson` to prevent JSON syntax exceptions from LLM responses.
-- **JWT & Auth Security**: Fixed token expiration validation (7-day validity) and sanitized error responses.
+- **JSON Parsing & Prompt Security**: Fixed markdown code block stripping and strict object parsing (`parseStrictJsonObject`) paired with Zod output validation.
+- **Session Token & Auth Security**: Implemented v1 HMAC-SHA256 tokens (`AUTH_TOKEN_TTL_DAYS=7`), `tokenVersion` revocation, and sanitized 401 responses.
 
 ### 7.2 State Engine, Memory Leak & Sync Defects
 
@@ -289,8 +304,8 @@ The search engine features a high-performance tokenized fuzzy search implementat
 - **Codebase Pruning & Unused Import Cleanup (DEF-25)**: Purged unused types (`SettingsKey`, `SettingsStoreShape`), unused `getStore`/`promisifyRequest` helpers in `src/lib/db.ts`, unused `SyncData` import in `AppContext.tsx`, unused `.app-shell` and `.glass-panel` CSS rules in `src/index.css`, unused state variables (`volume` in `PodcastPlayer`), and unused component imports.
 - **Hardcoded Fallback Secret & Client Token Exposure Fix (DEF-26)**: Replaced the static fallback secret in `server.ts` with `crypto.randomBytes(32).toString("hex")` outside production, kept session tokens solely in client React state (removing `localStorage` persistence), and cleared legacy `user_profile` storage keys on startup.
 - **Advanced SSRF & Redirect Hardening (DEF-27)**: Added bracketed IPv6, IPv4-mapped IPv6 (`::ffff:...`), ULA/link-local/multicast IPv6, CGNAT, DNS record resolution (`dns.lookup`), manual redirect hop re-validation, and `<script>`/`<style>`/`<noscript>` HTML stripping in `/api/articles/extract`.
-- **Password Comparison Timing & Sync Atomicity (DEF-28)**: Added `crypto.timingSafeEqual` binary hash checks (`verifyPasswordHash`), 256-char password length cap, `withUsersLock` async mutex + atomic temp-file renames, directory separator confinement (`baseDir + path.sep`), and `isValidSyncPayload` validation.
-- **Server Testability, Proxy Trust & API 404 Guard (DEF-29)**: Added `app.set("trust proxy", 1)`, JSON 404 catch-all for `/api/*`, `.unref()` on the rate-limit cleanup timer, and extracted `createApp()` for SIT execution (`scripts/sit_verify.ts`).
+- **Password Comparison Timing & Sync Atomicity (DEF-28)**: Added `crypto.timingSafeEqual` binary hash checks, 256-char password length cap, `withUsersLock` async mutex + atomic temp-file renames, and directory separator confinement (`baseDir + path.sep`).
+- **Server Testability, Proxy Trust & API 404 Guard (DEF-29)**: Added configurable `TRUST_PROXY` (default `0`), JSON 404 catch-all for `/api/*`, `.unref()` on the rate-limit cleanup timer, and exported `createApp()` for SIT execution (`scripts/sit_verify.ts`).
 - **Audio MIME Type Sniffing & Player Volume Wiring (DEF-30)**: Updated `/api/articles/tts` and `ApiService.generateTTS` to propagate actual audio MIME types (`buildAudioDataUrl` sniffing WAV/MP3 headers), and wired `PodcastPlayer` volume controls directly to `AppContext` (`playbackState.volume`, `setVolume`) for both `HTMLAudioElement` and `SpeechSynthesisUtterance`.
 - **Bi-Directional Sync Conflict & Tombstone Integrity (DEF-31)**: Added `updatedAt` timestamps on mutations, immediately synchronized state refs (`articlesRef`, `playlistsRef`, `progressRef`, `preferencesRef`) prior to `scheduleSync()`, tracked tombstoned deletions (`deletedArticleIdsRef`, `deletedPlaylistIdsRef`) and `localPrefsDirtyRef`, merged playback `progress` by `lastPlayed`, and added atomic `playPlaylist()`.
 - **Non-Blocking Confirmation Modals & Zero-Alert Compliance (DEF-32)**: Replaced browser `window.confirm` and `window.alert` dialogs in `HomeDashboard.tsx`, `PlaylistPanel.tsx`, and `ProfilePanel.tsx` with accessible in-app dialogs (`role="dialog"`) and dismissible inline error banners.
@@ -301,11 +316,20 @@ The search engine features a high-performance tokenized fuzzy search implementat
 - **DNS-Pinned SSRF Defense, Sync Validation & Per-User Lock (DEF-37)**: Closed DNS lookup error fallback and DNS rebinding window in `/api/articles/extract` with verified pinned-IP requests and strict 400 error rejection; added per-user sync write locks, stricter server/client sync schema validation, and audio MIME allowlist checks.
 - **Persistent Tombstones, Account Isolation & Playback Engine Fixes (DEF-38)**: Persisted deletion tombstones across sessions in IndexedDB + sync payloads, isolated local storage cleanly across user account switches, cleared active progress intervals/audio cache entries reliably, and added offset-aware `SpeechSynthesis` seeking and live speed restarts.
 
+### 7.5 Release `v2.0.0` Security Hardening, Optimistic Sync & CI Remediation
+
+- **AI Authentication & Quota Enforcement (DEF-39)**: Required Bearer auth on `/api/articles/*` by default (`ALLOW_ANON_AI=false`), enforced per-user/day AI quotas (`AI_USER_LIMIT_PER_MIN`, `AI_USER_LIMIT_PER_DAY`) and anonymous IP limits when enabled, and returned HTTP `401` with `WWW-Authenticate: Bearer`.
+- **Password Hardening & Token Revocation (DEF-40)**: Upgraded PBKDF2-SHA256 to 600,000 iterations with transparent login migration, equalized timing on missing/oversized usernames, added `tokenVersion` checks, and implemented `/api/auth/change-password`, `/api/auth/logout-all`, and `DELETE /api/auth/account` (plus UI controls in `ProfilePanel`).
+- **Optimistic Concurrency Sync & Unavailable Read Protection (DEF-41)**: Migrated sync persistence to `{ rev, updatedAt, data }` envelopes (`SyncEnvelopeSchema` / `SyncSaveRequestSchema`), enforced `baseRev` matching with `409 SYNC_CONFLICT` (`{ serverRev, snapshot }`) and client retry/merge, extended client tombstone retention to 90 days / 1,000 entries, and stopped `"unavailable"` reads from overwriting server snapshots.
+- **Readability Extraction, Explicit Grounding Opt-In & Prompt Isolation (DEF-42)**: Added `@mozilla/readability` + `linkedom` HTML extraction, `ALLOWED_FETCH_PORTS`, credentialed URL blocking, `422 UNSUPPORTED_CONTENT_TYPE`, `<source_text>` prompt isolation, `ThinkingLevel.LOW` + `withGeminiRetry`, strict Zod AI output schemas, explicit `allowGrounded: true` consent on failed URL fetches, and `"grounded"` disclosure badges in `HomeDashboard`.
+- **TTS & HTTP Header Hardening (DEF-43)**: Enforced strict voice allowlist (`400 INVALID_VOICE`), speed bounds (`0.5–2.0`), 5,000-char TTS limit, audio binary header verification (`502 MODEL_OUTPUT_INVALID`), `helmet` CSP, `Cache-Control: no-store`, `X-Request-Id`, `TRUST_PROXY=0` default, and `GET /healthz`.
+- **Dependency Manifest & CI Pipeline Restoration (DEF-44)**: Added `helmet`, `zod`, `@mozilla/readability`, and `linkedom` to `package.json`, added `npm run check:secrets` (`scripts/check_bundle_secrets.ts`), remediated high/critical advisories via `npm audit fix`, and configured `.github/workflows/ci.yml` including a clean-directory production smoke test.
+
 ---
 
 ## 8. Verification Protocol
 
 1. **Type Safety**: Run `npm run lint` (`tsc --noEmit`) to confirm zero compilation or type errors.
-2. **Production Bundle**: Run `npm run build` to verify Vite and esbuild server bundler success.
-3. **Unit & Server SIT Suite**: Run `npm test` (`NODE_ENV=test tsx --test src/utils/search.test.ts && NODE_ENV=test tsx scripts/sit_verify.ts`) to verify search logic, MIME sniffing, keyboard shortcuts, auth/path traversal bounds, sync round-trips, SSRF protections, and AI input limits.
-4. **Runtime Verification**: Verify that port `3000` serves the SPA and Express backend proxy cleanly.
+2. **Unit & Server SIT Suite**: Run `npm test` (`NODE_ENV=test tsx --test src/utils/search.test.ts && NODE_ENV=test tsx scripts/sit_verify.ts`) to verify search logic, MIME sniffing, keyboard shortcuts, auth/path traversal bounds, `401` token/AI guards, `baseRev`/`409 SYNC_CONFLICT` sync round-trips, `/healthz`, SSRF protections, and AI/TTS input bounds.
+3. **Production Bundle & Secret Scan**: Run `npm run build` and `npm run check:secrets` to verify Vite + esbuild (`dist/server.cjs`) output and zero leaked secrets/env identifiers in client assets.
+4. **Dependency Audit & Production Smoke Check**: Run `npm audit --audit-level=high` (requires `package-lock.json`, e.g. generated via `npm i --package-lock-only`; workspace currently tracks `bun.lock`) and verify `dist/server.cjs` refuses to boot without `TOKEN_SECRET` in production and serves `/healthz` (`{"status":"ok","storage":"ok"}`) + SPA HTML once configured on port `3000`.

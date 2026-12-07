@@ -4,6 +4,43 @@ This document records the end-to-end repository audits, quality verifications, v
 
 ---
 
+## [Audit Log - 2026-12-06] (Documentation Alignment & SDD Parity - v2.0.0)
+
+### 👨‍💻 Auditing Engineer
+- **Agent**: AI Studio Coding Agent
+
+### 🔍 Context & Scope
+- **Task**: Audit and reconcile all repository documentation (`AGENTS.md`, `specs/*`, `README.md`, `CHANGELOG.md`, `.env.example`, `walkthrough.md`, `.bolt/memory.md`, `HANDOFF_LOG.md`, and server/API header JSDoc comments) with the actual `v2.0.0` implementation.
+- **Repository**: CommuteBrief / CommuteNews full-stack SPA.
+
+### 📊 Metric & Status Summary
+- **Files Modified**:
+  - `AGENTS.md` (updated phase map `1–12`, added `npm test` and `npm run check:secrets` to verification commands)
+  - `specs/SYSTEM_SPEC.md` (updated to HMAC-SHA256 v1 tokens + `tokenVersion` revocation, PBKDF2 600k iterations, `Article.source`/`sources`, 90-day / 1,000-entry tombstones, `{ rev, updatedAt, data }` envelopes + `baseRev`/`409 SYNC_CONFLICT`, `StorageBackend` single-node assumption, `ALLOW_ANON_AI=false`, `@mozilla/readability` + `<source_text>` isolation, explicit `allowGrounded` opt-in, `DEF-16` 20k/5k limits, `DEF-39`–`DEF-44`, and `[NEEDS-CLARIFICATION]` license/naming items)
+  - `specs/IMPLEMENTATION_PLAN.md` (aligned architecture mapping table with `check_bundle_secrets.ts` & `.github/workflows/ci.yml`, added Phase 12, updated `DEF-13..17`, `DEF-27..29`, added `DEF-39`–`DEF-44`)
+  - `specs/VALIDATION_CHECKLIST.md` (updated AC-1/2/7/8, fixed `[NEEDS-CLARIFICATION]` hyphenation, added `npm run check:secrets`, accurately marked `npm audit` as requiring `package-lock.json`)
+  - `specs/CODEBASE_AUDIT_FOLLOWUP.md` (linked `v1.9.4` remediation history to `v2.0.0` hardening)
+  - `README.md` (fixed CI badge link & `[NEEDS-CLARIFICATION]` tag, documented AI auth gating, explicit grounding disclosure, model runtime overrides, optimistic sync locking, single-node `StorageBackend`/`/healthz`, build/start commands, `package-lock.json` note for CI, and license header ambiguity)
+  - `.env.example` (documented all optional `server.ts` env vars and clarified platform-injected `APP_URL`)
+  - `CHANGELOG.md` (expanded `[2.0.0]` with Breaking Changes, Added, Security & Sync Improvements, Dependency Manifest Fix, Documentation, and bottom compare links `[1.8.0]`–`[2.0.0]`)
+  - `walkthrough.md` (updated `v1.9.4` → `v2.0.0`, corrected `403` → `401`, replaced `isValidSyncPayload` with Zod schemas + `baseRev`/`409`, updated 90-day tombstones, added Readability & `/healthz` traces)
+  - `.bolt/memory.md` (replaced stale open questions with accurate CommuteBrief project facts and open `[NEEDS-CLARIFICATION]` items)
+  - `server.ts` & `src/lib/api.ts` (added `/healthz` and `/api/auth/*` management routes to header JSDoc tables; zero runtime code changes)
+  - `HANDOFF_LOG.md` (this entry)
+- **Type Checking (`npm run lint` / `tsc --noEmit`)**: PASSED with 0 errors.
+- **Unit & Server SIT Suite (`npm test`)**: PASSED (`src/utils/search.test.ts` 17/17 + `scripts/sit_verify.ts`).
+- **Production Build (`npm run build`)**: PASSED (`dist/` web bundle + `dist/server.cjs`).
+- **Bundle Secret Scan (`npm run check:secrets`)**: PASSED (`0 secrets/env leaks found in dist/`).
+- **Dependency Audit (`npm audit --audit-level=high`)**: Returned `ENOLOCK` locally because the workspace tracks `bun.lock` rather than `package-lock.json`.
+
+### 🏁 Handoff Status
+- **Current State**: All specifications, guides, changelog, walkthrough, and env examples are aligned with the `v2.0.0` codebase.
+- **Open `[NEEDS-CLARIFICATION]` Items**:
+  1. `LICENSE` / `README.md` declare MIT License whereas source file headers carry `SPDX-License-Identifier: Apache-2.0` (`package.json` omits `"license"`).
+  2. Package/metadata identifiers (`commutenews` / `CommuteNews`) vs. user-facing branding (`CommuteBrief`).
+
+---
+
 ## [Audit Log - 2026-12-06] (Dependency Manifest Restoration & CI/CD Pipeline Repair - v2.0.0)
 
 ### 👨‍💻 Auditing Engineer

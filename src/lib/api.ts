@@ -12,7 +12,9 @@
  * with {@link isLikelyOnline} before any request is dispatched.
  *
  * Server base URLs (same origin, relative paths):
- * - Auth:     `/api/auth/register`, `/api/auth/login`
+ * - Health:   `/healthz`
+ * - Auth:     `/api/auth/register`, `/api/auth/login`, `/api/auth/change-password`,
+ *             `/api/auth/logout-all`, `/api/auth/account`
  * - Sync:     `/api/sync/save`, `/api/sync/get`
  * - Articles: `/api/articles/extract`, `/api/articles/summarize`,
  *             `/api/articles/search-news`, `/api/articles/tts`

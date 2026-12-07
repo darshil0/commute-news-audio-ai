@@ -12,6 +12,7 @@
  * ## API Routes
  * | Method | Path                          | Description                              |
  * |--------|-------------------------------|------------------------------------------|
+ * | GET    | `/healthz`                    | Storage readiness health check           |
  * | POST   | `/api/auth/register`          | Create a new user account (PBKDF2-SHA256)|
  * | POST   | `/api/auth/login`             | Authenticate and receive v1 session token|
  * | POST   | `/api/auth/change-password`   | Rotate password and revoke prior tokens  |

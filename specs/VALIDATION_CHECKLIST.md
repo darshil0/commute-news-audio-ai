@@ -24,19 +24,31 @@ Use this checklist to validate code changes and ensure compliance with the Spec-
   ```bash
   npm test
   ```
-  _Pass Criteria_: Search tokenization/scoring, audio MIME sniffing, auth/path traversal rejection, sync payload validation & round-trips, SSRF protections, and AI input bounds pass with exit code 0.
+  _Pass Criteria_: Search tokenization/scoring, audio MIME sniffing, keyboard shortcuts, `401` AI route auth gating, auth/path traversal rejection, `baseRev`/`409 SYNC_CONFLICT` sync round-trips, `/healthz` readiness, SSRF protections, and AI/TTS input bounds pass with exit code 0.
+
+- [x] **Bundle Secret Scan**:
+  ```bash
+  npm run check:secrets
+  ```
+  _Pass Criteria_: Zero API keys or server env identifiers leaked in `dist/` (verified locally with exit code 0).
+
+- [ ] **Dependency Audit (Requires `package-lock.json`)**:
+  ```bash
+  npm audit --audit-level=high
+  ```
+  _Pass Criteria_: Fails if any high or critical vulnerability is found. *(Note: Workspace currently contains `bun.lock` without `package-lock.json`, so `npm audit` returns `ENOLOCK` locally until `npm i --package-lock-only` is run.)*
 
 ---
 
 ## 2. Feature Acceptance Criteria Verification
 
-- [x] **AC-1 (Intake & Summarization)**:
-  - Submitting article text or URL invokes server proxy (`/api/articles/extract` / `/api/articles/summarize`).
-  - Extracted title and summary are accurately displayed in the brief list.
+- [x] **AC-1 (Intake, Readability & Explicit Grounding)**:
+  - Submitting article text or URL invokes authenticated server proxy (`/api/articles/extract` / `/api/articles/summarize`), extracting HTML cleanly with `@mozilla/readability` + `linkedom` inside `<source_text>` isolation.
+  - Failed URL fetches fail closed (`502 FETCH_FAILED`) and only invoke Search Grounding when the user explicitly selects the fallback button (`allowGrounded: true`), clearly badging `"grounded"` briefs in `HomeDashboard`.
 
-- [x] **AC-2 (Voice Profiles & Audition)**:
+- [x] **AC-2 (Voice Profiles & Authenticated Audition)**:
   - All 5 voice profiles (Zephyr, Kore, Charon, Puck, Fenrir) are selectable in the Profile Panel.
-  - Clicking "Audition" generates and plays a voice preview sample.
+  - Clicking "Audition" invokes authenticated `/api/articles/tts`, which rejects invalid voice names (`400 INVALID_VOICE`), checks speed bounds (`0.5–2.0`), and verifies binary audio headers.
 
 - [x] **AC-3 (Playback & Speed Controls)**:
   - Audio player plays, pauses, seeks, and skips tracks cleanly.
@@ -54,9 +66,9 @@ Use this checklist to validate code changes and ensure compliance with the Spec-
   - When offline or if TTS API fails, playback falls back to browser `window.speechSynthesis`.
   - Haptic feedback (`navigator.vibrate`) triggers on user interactions without console warnings.
 
-- [x] **AC-7 (Cross-Device Sync & Authentication)**:
-  - User registration and login generate JWT tokens anchoring data backup scope (`/api/auth/register`, `/api/auth/login`).
-  - Briefs, playlists, and user preferences synchronize seamlessly via Express `/api/sync/save` and `/api/sync/get` endpoints with IndexedDB local persistence.
+- [x] **AC-7 (Cross-Device Sync, Optimistic Locking & Session Security)**:
+  - Registration and login issue HMAC-SHA256 v1 session tokens (`tokenVersion`-checked) anchoring `/api/auth/*`, `/api/sync/*`, and AI routes; `/api/auth/change-password`, `/api/auth/logout-all`, and `DELETE /api/auth/account` revoke prior tokens immediately.
+  - Briefs, playlists, and user preferences synchronize via `/api/sync/save` (`{ baseRev, data }`) and `/api/sync/get` (`{ rev, updatedAt, data }`) with `409 SYNC_CONFLICT` merge-and-retry, `"unavailable"` read safety, and 90-day / 1,000-entry IndexedDB tombstones.
 
 - [x] **AC-9 (Desktop Global Keyboard Shortcuts)**:
   - `Space` toggles Play/Pause, `N` skips to the next queued track, `P` skips to the previous track, `J`/`K` switch across navigation tabs, and `?` toggles the Shortcuts Help dialog (`Escape` dismisses).
@@ -69,26 +81,26 @@ Use this checklist to validate code changes and ensure compliance with the Spec-
 - [x] **SDD Alignment**:
   - Code changes match the definitions in `/specs/SYSTEM_SPEC.md`.
   - Any new behavior or scope change has been documented in `/specs/SYSTEM_SPEC.md` first.
-  - Unclear requirements are flagged with `[NEEDS CLARIFICATION]`.
+  - Unclear requirements (such as the MIT vs. Apache-2.0 SPDX license header mismatch and `commutenews` vs. `CommuteBrief` naming) are flagged with `[NEEDS-CLARIFICATION]`.
 
 - [x] **Documentation Updates**:
-  - `/README.md` accurately reflects project architecture and SDD workflow.
+  - `/README.md` accurately reflects project architecture, environment variables, CI pipeline, and SDD workflow.
   - `/AGENTS.md` provides clear guidance for future AI agents.
-  - `CHANGELOG.md` records all major additions, changes, and fixes.
+  - `CHANGELOG.md` and `walkthrough.md` record all `v2.0.0` additions, breaking changes, and security fixes.
 
 ---
 
 ## 4. Security & Data Integrity Verification
 
 - [x] **AC-8.1 (Username Character Allowlist)**:
-  - User registration rejects usernames with illegal characters or path traversal sequences (`../`).
+  - User registration rejects usernames with illegal characters, prototype-pollution keys (`__proto__`, `constructor`, `prototype`), or path traversal sequences (`../`).
   - Allowed username pattern: `/^[a-z0-9_-]{3,32}$/`.
 
 - [x] **AC-8.2 (Token Secret Security)**:
-  - `TOKEN_SECRET` documented in `.env.example` and verified on server initialization.
+  - `TOKEN_SECRET` (32+ chars) documented in `.env.example` and strictly required on server startup unless `NODE_ENV` is `development` or `test`.
 
-- [x] **AC-8.3 (SSRF Defense)**:
-  - Article URL extractor rejects non-HTTP/HTTPS protocols and private RFC 1918/4193 / loopback / link-local addresses.
+- [x] **AC-8.3 (SSRF Defense & Readability Isolation)**:
+  - Article URL extractor rejects non-HTTP/HTTPS protocols, disallowed ports (`ALLOWED_FETCH_PORTS`), embedded credentials, and private RFC 1918/4193 / loopback / link-local / unresolvable addresses, and isolates Readability text in `<source_text>`.
 
 - [x] **AC-8.4 (Collision-Resistant IDs)**:
   - Articles and playlists use `crypto.randomUUID()` to prevent key collision overwrites in IndexedDB.
@@ -102,12 +114,15 @@ Use this checklist to validate code changes and ensure compliance with the Spec-
 - [x] **AC-8.7 (Optimized Search Scoring)**:
   - `searchAndFilterArticles` in `search.ts` precomputes relevance scores once per item to avoid redundant score computation during sorting.
 
+- [x] **AC-8.8 (HTTP Headers, Bundle Secret Scan & Health Readiness)**:
+  - `helmet` CSP, `Cache-Control: no-store`, `X-Request-Id`, `GET /healthz`, and `npm run check:secrets` verified cleanly.
+
 ---
 
 ## 5. Bugs, Errors, and Defects Verification Checklist
 
 - [x] **DEF-1 (SSRF Protection)**: Extract endpoint rejects non-HTTP protocols, RFC 1918 private IPs (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), RFC 4193 IPv6, loopback (`127.0.0.1`), and link-local (`169.254.0.0/16`).
-- [x] **DEF-2 (Gemini API Models)**: AI endpoints utilize `@google/genai` (`^3.7.0`) with `gemini-4-hydrogen` for summarization/extraction/grounding and `gemini-3.8-flash-lite-tts` (`v1beta` `getTtsAI()`) for TTS synthesis.
+- [x] **DEF-2 (Gemini API Models)**: AI endpoints utilize `@google/genai` (`^3.7.0`) with `gemini-4-hydrogen` (`ThinkingLevel.LOW` + `withGeminiRetry`) for summarization/extraction/grounding and `gemini-3.8-flash-lite-tts` (`v1beta` `getTtsAI()`) for TTS synthesis.
 - [x] **DEF-3 (Port Isolation in Tests)**: `server.ts` checks `NODE_ENV !== "test"` before binding to port 3000, exports `createApp()`, and `.unref()`s interval timers for clean SIT test shutdown.
 - [x] **DEF-4 (Server Sync Safety)**: `syncWithServer` executes atomic bidirectional updates without wiping unsynced local IndexedDB entries.
 - [x] **DEF-5 (Memory Leak Cleanup)**: Deleting an article cleans playlist references and evicts cached `HTMLAudioElement` instances from `audioElementsCache`.
@@ -118,24 +133,24 @@ Use this checklist to validate code changes and ensure compliance with the Spec-
 - [x] **DEF-10 (Tailwind Class Sanity)**: Codebase has zero invalid Tailwind class references (`zinc-750`, `zinc-850`, `w-4.5`).
 - [x] **DEF-11 (Search Null Safety)**: Search tokenization and scoring handle `undefined`, `null`, and empty strings safely without throwing `TypeError`.
 - [x] **DEF-12 (Accessibility Semantics)**: Audio player and navigation controls include comprehensive `aria-label`, `aria-current="page"`, `role="dialog"`, and Escape key handlers.
-- [x] **DEF-13 (Production Secret Enforcer)**: Server startup halts with fatal error if `TOKEN_SECRET` is unset in production environments.
+- [x] **DEF-13 (Production Secret Enforcer)**: Server startup halts with fatal error if `TOKEN_SECRET` (<32 chars) is unset outside `development`/`test`.
 - [x] **DEF-14 (Startup Env Validation)**: Server validates `GEMINI_API_KEY` presence and expected key prefix on startup before binding listeners.
-- [x] **DEF-15 (API Rate Limiting)**: Express rate limiters throttle traffic (60 req/min global, 15 req/min AI routes) with HTTP 429 status code.
-- [x] **DEF-16 (Input Length Limits)**: Endpoints reject oversized input payloads (`/api/articles/summarize` > 50k, `/api/articles/search-news` > 200, `/api/articles/tts` > 10k).
-- [x] **DEF-17 (Structured Error Logger)**: All server errors output JSON structured logs with ISO timestamps, endpoints, status codes, and masked internal stack traces.
+- [x] **DEF-15 (API Rate Limiting)**: Bounded-LRU rate limiters throttle traffic (`60 req/min` global, `15 req/min` AI IP route, plus per-user/day AI quotas and auth limits) with HTTP `429` and `Retry-After`.
+- [x] **DEF-16 (Input Length Limits)**: Endpoints reject oversized input payloads (`/api/articles/extract` url > 2,000, `/api/articles/summarize` > 20,000, `/api/articles/search-news` > 200, `/api/articles/tts` > 5,000).
+- [x] **DEF-17 (Structured Error Logger)**: Server errors output JSON structured logs with ISO timestamps, request IDs, endpoints, status codes, PII redaction (unless `LOG_PII=true`), and masked 5xx details.
 - [x] **DEF-18 (Auth Warning Logging)**: Failed login attempts log server-side security warnings while returning safe generic error responses to clients.
 - [x] **DEF-19 (HTML Title & Meta Tags)**: `index.html` renders `<title>CommuteBrief — Smart Commute Audio Briefings</title>` and OpenGraph description tags.
 - [x] **DEF-20 (Git Ignore Data Protection)**: `.gitignore` includes `data/` and `*.db` rules to prevent user database or secret leaks in repository commits.
-- [x] **DEF-21 (Rate Limiter Memory Sweep)**: `server.ts` executes a periodic 10-minute sweep purging stale IP keys from `rateLimitStore` to prevent in-memory map leakage.
+- [x] **DEF-21 (Rate Limiter Memory Sweep)**: `server.ts` executes a periodic 10-minute sweep purging stale keys from `rateLimitStore` alongside LRU eviction bounds.
 - [x] **DEF-22 (Adaptive Surface Contrast)**: `IntakePanel.tsx` and `PlaylistPanel.tsx` adapt contrast in light mode with crisp `bg-white` cards and `text-zinc-900` body text.
 - [x] **DEF-23 (Color Standard Enforcement)**: Prohibited purple and indigo utilities removed across player controls and dashboard badges, standardizing on `emerald`.
 - [x] **DEF-24 (Function Hoisting & Ref Safety)**: Circular function dependencies between `togglePlayPause` and `playArticle` resolved via `playArticleRef` mutable ref.
 - [x] **DEF-25 (Unused Code & Import Pruning)**: All unused types, unused `db.ts` helpers, unused `SyncData` import, unused CSS classes, unused component state, and unused icon imports purged cleanly.
 - [x] **DEF-26 (Session Secret, Password Timing & Token Storage)**: No static signing secret fallback, binary `crypto.timingSafeEqual` hash verification, 256-char password cap, and memory-only client session tokens verified.
-- [x] **DEF-27 (Extended SSRF & Redirect Defense)**: Bracketed IPv6, IPv4-mapped IPv6, ULA/CGNAT/metadata hosts, DNS resolution checks, manual redirect validation, and non-content HTML tag stripping verified.
-- [x] **DEF-28 (Atomic File Writes & Path Confinement)**: `withUsersLock`, temp-file + rename persistence, `baseDir + path.sep` guard, and `isValidSyncPayload` schema validation verified.
-- [x] **DEF-29 (API Routing Isolation & Proxy Trust)**: `/api/*` JSON 404 handler and `trust proxy` configuration verified.
-- [x] **DEF-30 (Audio MIME Sniffing & Volume Wiring)**: `buildAudioDataUrl` WAV/MP3 detection and live `AppContext` volume updates on both `<audio>` and `SpeechSynthesisUtterance` verified.
+- [x] **DEF-27 (Extended SSRF & Redirect Defense)**: Bracketed IPv6, IPv4-mapped IPv6, ULA/CGNAT/metadata hosts, DNS resolution checks, manual redirect validation, and HTML extraction verified.
+- [x] **DEF-28 (Atomic File Writes & Path Confinement)**: `withUsersLock`, temp-file + rename persistence, `baseDir + path.sep` guard, and Zod schema validation verified.
+- [x] **DEF-29 (API Routing Isolation & Proxy Trust)**: `/api/*` JSON 404 handler and configurable `TRUST_PROXY` (`0` default) verified.
+- [x] **DEF-30 (Audio MIME Type Sniffing & Volume Wiring)**: `buildAudioDataUrl` WAV/MP3 detection and live `AppContext` volume updates on both `<audio>` and `SpeechSynthesisUtterance` verified.
 - [x] **DEF-31 (Bi-Directional Sync Integrity & Atomic Playlist Queue)**: Immediate ref updates, deletion tombstones, `updatedAt`/`lastPlayed` conflict merges, and atomic `playPlaylist()` verified.
 - [x] **DEF-32 (In-App Modals & Zero Alert Calls)**: All `window.alert`/`window.confirm` usages replaced by accessible `role="dialog"` modals and inline dismissible error alerts.
 - [x] **DEF-33 (Full Light/Dark Theme Parity)**: `ProfilePanel.tsx` and `src/index.css` adapt seamlessly across light and dark modes on emerald accents.
@@ -144,3 +159,9 @@ Use this checklist to validate code changes and ensure compliance with the Spec-
 - [x] **DEF-36 (Playlist Ordering, Queue Drag Reset & Accessible Player/UI)**: Custom playlist track order preserved when search is empty, semantic `<button>` cards/mini-bar, global pointer/dragend reset on `QueuePanel`, auto-collapse on removed track, accurate sync banner, and signup validation hints verified.
 - [x] **DEF-37 (Connection Pinning, Sync Write Locks & Strict Schema Validation)**: Unresolvable DNS hostnames blocked cleanly, pinned-IP HTTP/HTTPS fetches preserve TLS/redirect checks, per-user sync write locks serialize disk writes, malformed sync arrays rejected, and `buildAudioDataUrl` enforces `audio/*` MIME allowlist.
 - [x] **DEF-38 (Persistent Tombstones, Account Isolation & Speech Synthesis Controls)**: Deletion tombstones persist in IndexedDB across reloads, account switching isolates/clears prior user stores and cached `<audio>` elements, progress timers clean up reliably, and `SpeechSynthesis` supports live word-offset seeks and speed restarts.
+- [x] **DEF-39 (AI Auth Gate & User/Day Quotas)**: Unauthenticated `/api/articles/*` requests fail closed with HTTP `401` by default (`ALLOW_ANON_AI=false`), and per-user/day AI quotas are enforced.
+- [x] **DEF-40 (600k PBKDF2, Timing Equalization & Token Revocation)**: PBKDF2-SHA256 600k iterations, legacy hash auto-upgrade, dummy-hash login checks, `tokenVersion`, and `/api/auth/change-password`, `/api/auth/logout-all`, and `DELETE /api/auth/account` verified.
+- [x] **DEF-41 (Optimistic Sync Revisions & 90-Day Tombstones)**: `{ rev, updatedAt, data }` envelopes, `baseRev` / `409 SYNC_CONFLICT` merge-and-retry, `"unavailable"` read guards, and 90-day / 1,000-entry tombstones verified.
+- [x] **DEF-42 (Readability Extraction & Explicit Grounded Consent)**: `@mozilla/readability` + `linkedom` parsing, `<source_text>` prompt isolation, explicit `allowGrounded` opt-in on fetch failure, and `"grounded"` UI disclosure verified.
+- [x] **DEF-43 (TTS Validation, Helmet CSP & Health Probe)**: `400 INVALID_VOICE`, `0.5–2.0` speed checks, `502 MODEL_OUTPUT_INVALID` audio header verification, `helmet` CSP, `Cache-Control: no-store`, `X-Request-Id`, and `GET /healthz` verified.
+- [x] **DEF-44 (Dependency Manifest & CI Secret Scan)**: Missing server dependencies restored in `package.json`, `npm run check:secrets` passes with 0 findings, and `.github/workflows/ci.yml` executes lint → test → build → check:secrets → audit → production smoke test.

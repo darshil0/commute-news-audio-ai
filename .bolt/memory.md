@@ -2,27 +2,25 @@
 
 ## Product intent & audience
 
-- Vite + React app with an Express server backend.
-- Server functionality includes user registration/login (auth), URL fetching with safety checks (blocking unsafe URLs), and a "sync" feature; uses article extraction (`@mozilla/readability` + `linkedom`) to parse page content.
-- Audience not explicitly stated; inferred general web users of a content/sync app.
+- **CommuteBrief** (package `commutenews` / metadata `CommuteNews`) is a Vite 6 + React 19 full-stack audio-first reading SPA backed by an Express 4 server (`server.ts`) on port `3000`.
+- Server capabilities: user registration/login/password-change/logout-all/account-deletion (`/api/auth/*`), SSRF-hardened URL extraction (`@mozilla/readability` + `linkedom`), Gemini text summarization & Search Grounding (`@google/genai`), TTS generation, optimistic-locking cross-device sync (`/api/sync/*`), and storage readiness (`GET /healthz`).
+- Target audience: daily commuters and audio listeners building offline-capable briefing queues from articles, pasted notes, and live news searches.
 
 ## Brand personality & voice
 
-- No explicit brand context inferred yet.
+- Practical, calm, editorial audio companion (`CommuteBrief`) using five narrator profiles (`Zephyr`, `Kore`, `Charon`, `Puck`, `Fenrir`).
 
 ## Visual design & UX direction
 
-- No distinct visual/UX patterns inferred yet from this turn.
+- Light and dark theme parity driven by `.dark` class + CSS custom properties in `src/index.css` with `emerald` primary accents, responsive mobile bottom navigation + desktop sidebar, persistent/expandable `PodcastPlayer`, accessible `role="dialog"` modals, and global keyboard shortcuts (`Space`, `N`, `P`, `J`, `K`, `?`, `Escape`).
 
 ## Decisions, constraints & rationale
 
-- Server stack: Express with `helmet` (security headers), `zod` (input validation), `@mozilla/readability` + `linkedom` (HTML parsing/article extraction) — all are required dependencies.
-- Server has an integration test suite; frontend has 17 unit tests. Verification workflow: type-check → tests → production build (web + server).
-- A prior blocking issue (dev server crash from four undeclared dependencies) was fixed by installing `helmet`, `zod`, `@mozilla/readability`, `linkedom`.
+- Server stack: Express 4 with `helmet` (CSP & security headers), `zod` (schema validation), `@mozilla/readability` + `linkedom` (HTML extraction + `<source_text>` isolation), PBKDF2-SHA256 (600k iterations), HMAC-SHA256 v1 tokens (`tokenVersion` revocation), and `FileStorageBackend` under `DATA_DIR` (single-node).
+- Sync flow: client IndexedDB (`CommuteNewsDB`) stores articles, playlists, progress, `syncRev`, and 90-day / 1,000-entry tombstones; server stores `{ rev, updatedAt, data }` envelopes and rejects stale writes with `409 SYNC_CONFLICT` for client merge-and-retry.
+- Verification workflow: `npm run lint` → `npm test` (17 unit tests + Express SIT suite) → `npm run build` → `npm run check:secrets` → `npm audit --audit-level=high` → CI production smoke check.
 
-## Open questions & assumptions
+## Open questions & ambiguities
 
-- No `.bolt/prompt` exists yet; no authoritative user instructions stored.
-- Exact product scope of the "sync" feature and its data flow are not yet known.
-- Auth implementation details (session vs token, storage) not yet captured.
-- Deployment target and environment configuration (ports, secrets) not yet documented.
+- **`[NEEDS-CLARIFICATION]`**: Root `LICENSE` and `README.md` declare MIT License, whereas source files carry `SPDX-License-Identifier: Apache-2.0` headers (`package.json` has no `license` field).
+- **`[NEEDS-CLARIFICATION]`**: Canonical package/metadata identifier (`commutenews` / `CommuteNews`) vs. user-facing product name (`CommuteBrief`).
